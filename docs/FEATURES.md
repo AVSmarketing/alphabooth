@@ -61,7 +61,7 @@
 - [x] **Windows 一键安装与崩溃自启守护脚本**：提供 `scripts/install_windows.ps1` 与 `scripts/start_alphabooth.ps1`
 - [x] **DNP DS-RX1HS Windows 实机 GDI 双队列打印与 CyStat64 余纸/状态码遥测**：已实现 `DnpWindowsPrinterProvider`
 - [x] **Sony A7M4/A7M5 CrSDK C++ 桥接工程与 Python `ctypes` 适配**：已提供 `hardware/sony_crsdk_bridge/` CMake 工程与 `SonyCrSdkCameraProvider`
-- [ ] **可视化拖拽模板编辑器**：支持在后台拖拽照片槽位与自定义字体
+- [x] **可视化拖拽模板编辑器 (`/editor`)**：支持在 300 DPI 画布上拖拽移动、拉角缩放照片槽位并微调坐标，一键保存为自定义模板并支持 6 款 Wedding/Event/Party 排版风格、自定义字体与字号缩放
 
 ---
 

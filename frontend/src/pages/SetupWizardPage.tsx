@@ -541,6 +541,27 @@ export function SetupWizardPage() {
                               </div>
                             </div>
                           )}
+                          {tpl.layout_type === "custom" && (
+                            <div
+                              className="schem-custom"
+                              style={{
+                                width: tpl.canvas_height > tpl.canvas_width ? 44 : 66,
+                                height: tpl.canvas_height > tpl.canvas_width ? 62 : 44,
+                              }}
+                            >
+                              {tpl.slots.map((s, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    left: `${(s.x / tpl.canvas_width) * 100}%`,
+                                    top: `${(s.y / tpl.canvas_height) * 100}%`,
+                                    width: `${(s.w / tpl.canvas_width) * 100}%`,
+                                    height: `${(s.h / tpl.canvas_height) * 100}%`,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <div className="format-card-title">{tpl.name}</div>
                         <div className="small-note">

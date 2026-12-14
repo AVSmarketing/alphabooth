@@ -43,6 +43,7 @@ from app.models import (
     SessionStartRequest,
     ShareCreateRequest,
     SignatureApplyRequest,
+    TemplateCreateRequest,
 )
 from app.services.compositor import (
     PHOTO_FILTER_PRESETS,
@@ -365,8 +366,74 @@ def create_app(
     @app.get("/api/templates")
     def list_templates() -> list[dict[str, Any]]:
         with db.connect() as conn:
-            rows = conn.execute("SELECT * FROM templates ORDER BY shot_count ASC, id ASC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM templates ORDER BY is_builtin DESC, shot_count ASC, created_at DESC"
+            ).fetchall()
         return [_serialize_template(r) for r in rows]
+
+    @app.post("/api/templates")
+    async def create_custom_template(payload: TemplateCreateRequest) -> dict[str, Any]:
+        tpl_id = f"custom_{uuid.uuid4().hex[:8]}"
+        now = utc_now_iso()
+        slots_dicts = [s.model_dump() for s in payload.slots]
+        distinct_shots = {int(s["shot_index"]) for s in slots_dicts}
+        shot_count = max(1, len(distinct_shots))
+        layout_type = "2x6_strip4" if payload.paper_size == "2x6_cut" else "custom"
+
+        with db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO templates (
+                    id, name, layout_type, paper_size, shot_count,
+                    canvas_width, canvas_height, dpi, slots_json,
+                    accent_color, footer_text, is_builtin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 300, ?, ?, ?, 0, ?)
+                """,
+                (
+                    tpl_id,
+                    payload.name.strip(),
+                    layout_type,
+                    payload.paper_size,
+                    shot_count,
+                    payload.canvas_width,
+                    payload.canvas_height,
+                    json.dumps(slots_dicts),
+                    payload.accent_color,
+                    payload.footer_text.strip() or "ALPHABOOTH  •  CUSTOM",
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM templates WHERE id = ?", (tpl_id,)).fetchone()
+        return _serialize_template(row)
+
+    @app.delete("/api/templates/{template_id}")
+    async def delete_custom_template(template_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM templates WHERE id = ?", (template_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Template not found")
+            if int(row["is_builtin"]) == 1:
+                raise HTTPException(status_code=400, detail="Built-in templates cannot be deleted")
+            in_use_evt = conn.execute(
+                "SELECT id FROM events WHERE active_template_id = ? LIMIT 1",
+                (template_id,),
+            ).fetchone()
+            if in_use_evt is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Template is currently assigned to an event; switch template first",
+                )
+            in_use_sess = conn.execute(
+                "SELECT id FROM sessions WHERE template_id = ? LIMIT 1",
+                (template_id,),
+            ).fetchone()
+            if in_use_sess is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Template has existing captured sessions and cannot be deleted",
+                )
+            conn.execute("DELETE FROM templates WHERE id = ?", (template_id,))
+        return {"deleted": True, "id": template_id}
 
     @app.get("/api/frame-styles")
     def list_frame_styles() -> dict[str, Any]:
@@ -1813,6 +1880,7 @@ def create_app(
     @app.get("/share", include_in_schema=False)
     @app.get("/slideshow", include_in_schema=False)
     @app.get("/analytics", include_in_schema=False)
+    @app.get("/editor", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
     def serve_spa(event_id: str | None = None) -> Any:
         _ = event_id

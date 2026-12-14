@@ -2820,6 +2820,149 @@ a {
   font-size: 14px;
 }
 
+.schem-custom {
+  position: relative;
+  border: 1.5px solid var(--gold);
+  border-radius: 4px;
+}
+
+.schem-custom span {
+  position: absolute;
+  display: block;
+  background: rgba(214, 183, 123, 0.28);
+  border: 1px solid rgba(214, 183, 123, 0.55);
+  border-radius: 2px;
+}
+
+/* =========================================================
+   VISUAL DRAG-AND-RESIZE TEMPLATE EDITOR (/editor)
+   ========================================================= */
+.editor-layout {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.editor-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.editor-stage-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  border-radius: 14px;
+  background: rgba(10, 9, 8, 0.72);
+  border: 1px solid var(--border);
+}
+
+.editor-stage {
+  position: relative;
+  background:
+    linear-gradient(rgba(214, 183, 123, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(214, 183, 123, 0.06) 1px, transparent 1px),
+    #14110f;
+  background-size: 20px 20px;
+  border: 2px solid var(--gold);
+  border-radius: 6px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  touch-action: none;
+  user-select: none;
+}
+
+.editor-stage-portrait {
+  width: min(100%, 400px);
+  aspect-ratio: 2 / 3;
+}
+
+.editor-stage-landscape {
+  width: min(100%, 600px);
+  aspect-ratio: 3 / 2;
+}
+
+.editor-footer-zone {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  bottom: 2.5%;
+  height: 13%;
+  border: 1px dashed rgba(214, 183, 123, 0.35);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(214, 183, 123, 0.55);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.editor-slot {
+  position: absolute;
+  background: rgba(214, 183, 123, 0.16);
+  border: 2px solid rgba(214, 183, 123, 0.65);
+  border-radius: 4px;
+  cursor: move;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.editor-slot-active {
+  background: rgba(214, 183, 123, 0.28);
+  border-color: #f3d89b;
+  box-shadow: 0 0 0 3px rgba(214, 183, 123, 0.28);
+  z-index: 4;
+}
+
+.editor-slot-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ivory);
+  background: rgba(16, 14, 12, 0.78);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.editor-slot-dims {
+  font-size: 10px;
+  color: var(--gold-light);
+}
+
+.editor-resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--gold);
+  border: 2px solid #14110f;
+  cursor: nwse-resize;
+}
+
+.editor-coord-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
 @media print {
   .no-print {
     display: none !important;

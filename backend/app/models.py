@@ -89,3 +89,22 @@ class ShareCreateRequest(BaseModel):
 
 class SignatureApplyRequest(BaseModel):
     png_data_url: str = Field(min_length=22, max_length=12_000_000)
+
+
+class TemplateSlotInput(BaseModel):
+    x: int = Field(ge=0, le=3600)
+    y: int = Field(ge=0, le=3600)
+    w: int = Field(ge=80, le=3600)
+    h: int = Field(ge=80, le=3600)
+    shot_index: int = Field(default=0, ge=0, le=15)
+
+
+class TemplateCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    paper_size: Literal["4x6", "2x6_cut"] = "4x6"
+    canvas_width: int = Field(default=1800, ge=600, le=3600)
+    canvas_height: int = Field(default=1200, ge=600, le=3600)
+    slots: list[TemplateSlotInput] = Field(min_length=1, max_length=12)
+    accent_color: str = Field(default="#d6b77b", max_length=16)
+    footer_text: str = Field(default="ALPHABOOTH  •  CUSTOM", max_length=60)
+

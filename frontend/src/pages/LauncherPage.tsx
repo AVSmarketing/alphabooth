@@ -58,6 +58,9 @@ export function LauncherPage() {
             <Link to="/analytics" className="btn-secondary">
               数据战报 (/analytics)
             </Link>
+            <Link to="/editor" className="btn-secondary">
+              模板编辑器 (/editor)
+            </Link>
             <Link to="/setup" className="btn-primary">
               + 新建活动（New Event）
             </Link>

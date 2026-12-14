@@ -47,6 +47,23 @@ export const api = {
       method: "POST",
     }),
   listTemplates: () => requestJson<TemplateItem[]>("/api/templates"),
+  createTemplate: (payload: {
+    name: string;
+    paper_size: "4x6" | "2x6_cut";
+    canvas_width: number;
+    canvas_height: number;
+    slots: { x: number; y: number; w: number; h: number; shot_index: number }[];
+    accent_color?: string;
+    footer_text?: string;
+  }) =>
+    requestJson<TemplateItem>("/api/templates", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteTemplate: (templateId: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/api/templates/${templateId}`, {
+      method: "DELETE",
+    }),
   listFrameStyles: () => requestJson<FrameStylesResponse>("/api/frame-styles"),
   getFramePreviewUrl: (params: {
     frame_style_id: string;

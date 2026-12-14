@@ -6,6 +6,7 @@ import { LauncherPage } from "./pages/LauncherPage";
 import { SetupWizardPage } from "./pages/SetupWizardPage";
 import { SharePage } from "./pages/SharePage";
 import { SlideshowPage } from "./pages/SlideshowPage";
+import { TemplateEditorPage } from "./pages/TemplateEditorPage";
 
 export function App() {
   return (
@@ -18,6 +19,7 @@ export function App() {
         <Route path="/share" element={<SharePage />} />
         <Route path="/slideshow" element={<SlideshowPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/editor" element={<TemplateEditorPage />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/launcher" replace />} />
       </Routes>

@@ -246,6 +246,9 @@ export function AdminPage() {
           <Link to="/analytics" className="btn-secondary">
             数据战报 (/analytics)
           </Link>
+          <Link to="/editor" className="btn-secondary">
+            模板编辑器 (/editor)
+          </Link>
           <button type="button" className="btn-primary" onClick={() => void refreshAll()}>
             刷新状态
           </button>

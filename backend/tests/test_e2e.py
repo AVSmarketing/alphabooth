@@ -642,4 +642,47 @@ def test_portrait_dual_typography_and_unlimited_copies(tmp_path: Path) -> None:
         assert pj.json()["copies"] == 25
 
 
+def test_custom_drag_template_crud_and_300dpi_render(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # Built-in template cannot be deleted
+        del_builtin = client.delete("/api/templates/4x6_single")
+        assert del_builtin.status_code == 400
+
+        # Create a custom 2-slot asymmetric 4x6 template
+        res = client.post(
+            "/api/templates",
+            json={
+                "name": "VIP 双图自定义版",
+                "paper_size": "4x6",
+                "canvas_width": 1800,
+                "canvas_height": 1200,
+                "slots": [
+                    {"x": 90, "y": 90, "w": 800, "h": 900, "shot_index": 0},
+                    {"x": 920, "y": 90, "w": 790, "h": 900, "shot_index": 1},
+                ],
+            },
+        )
+        assert res.status_code == 200
+        tpl = res.json()
+        assert tpl["is_builtin"] is False
+        assert tpl["shot_count"] == 2
+        assert tpl["layout_type"] == "custom"
+        custom_id = tpl["id"]
+
+        # Preview custom template at 300 DPI pipeline
+        prev = client.get(
+            "/api/frames/preview",
+            params={"template_id": custom_id, "frame_style_id": "vogue_obsidian_gold"},
+        )
+        assert prev.status_code == 200
+        assert prev.headers["content-type"] == "image/jpeg"
+
+        # Delete custom template cleanly
+        deleted = client.delete(f"/api/templates/{custom_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+
+
+
 

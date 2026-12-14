@@ -784,6 +784,12 @@ def _render_canvas(
                 footer_top = 1538
             elif layout_type == "4x6_portrait_dual":
                 footer_top = 1490
+            elif layout_type == "custom":
+                max_slot_bottom = max(
+                    (int(s["y"]) + int(s["h"]) for s in slots),
+                    default=int(canvas_h * 0.8),
+                )
+                footer_top = min(max_slot_bottom + 18, canvas_h - 180)
             else:
                 footer_top = 1020
 
