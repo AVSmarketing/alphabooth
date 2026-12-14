@@ -51,14 +51,16 @@
 
 目标：提升活动视觉定制能力、容灾效率与多渠道触达。
 
-- [x] **自定义 PNG 透明相框（Overlay）上传与叠加**：支持在 `/admin` 上传 300 DPI PNG 透明前景框并实时叠加至成片
+- [x] **活动大厅 (`/launcher`) 与 4 步所见即所得筹备向导 (`/setup`)**：支持活动日期、Monogram 徽章、独立 Album 路径可写/磁盘检测、自动打印开关与联机试拍/试打自检
+- [x] **奢华婚礼高定版 UI（Atelier Edition）**：暗夜黑丝绒 × 拉丝香槟金 × 象牙白相纸装裱，100% 离线零外部 CDN
+- [x] **自定义 PNG 透明相框（Overlay）上传与叠加**：支持在 `/setup` 与 `/admin` 上传 300 DPI PNG 透明前景框并实时叠加至成片
 - [x] **离线队列自动补发 Worker（SMTP）**：配置 `ALPHABOOTH_SMTP_HOST` 后联网自动发送 `share_queue` 中的邮件并支持后台一键补发/重试
-- [x] **活动归档一键导出（ZIP）**：活动结束在 `/admin` 一键打包全部 300 DPI 成片、可选相机原图与宾客名单 `shares.csv`
+- [x] **活动归档一键导出（ZIP）**：活动结束一键打包全部 300 DPI 成片、可选相机原图与宾客名单 `shares.csv`
 - [x] **Windows 一键安装与崩溃自启守护脚本**：提供 `scripts/install_windows.ps1` 与 `scripts/start_alphabooth.ps1`
+- [x] **DNP DS-RX1HS Windows 实机 GDI 双队列打印与 CyStat64 余纸/状态码遥测**：已实现 `DnpWindowsPrinterProvider`
+- [x] **Sony A7M4/A7M5 CrSDK C++ 桥接工程与 Python `ctypes` 适配**：已提供 `hardware/sony_crsdk_bridge/` CMake 工程与 `SonyCrSdkCameraProvider`
 - [ ] **可视化拖拽模板编辑器**：支持在后台拖拽照片槽位与自定义字体
 - [ ] **滤镜与基础美颜**：内置黑白胶片、暖调婚礼、清透日系等 LUT / 调色预设（拍摄端可选）
-- [ ] **Sony A7M4/A7M5 实机参数控制**：后台调节 ISO、快门、光圈、白平衡与对焦模式，自动心跳重连 USB
-- [ ] **DNP CyStat64 实时硬件遥测**：精准读取剩余色带张数、耗材类型、卡纸/缺纸告警并通过 WebSocket 弹窗提醒操作员
 
 ---
 

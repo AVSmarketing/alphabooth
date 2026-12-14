@@ -59,14 +59,16 @@ alphabooth/
 │   │   └── main.py                # FastAPI 应用入口与静态资源托管
 │   ├── tests/                     # pytest 端到端测试
 │   └── requirements.txt
-├── frontend/                      # React + TypeScript (strict) + Vite (零外部 CDN)
+├── frontend/                      # React + TypeScript (strict) + Vite (奢华婚礼高定 UI，零外部 CDN)
 │   ├── src/
-│   │   ├── pages/                 # /booth 拍摄端、/share iPad 分享台、/admin 操作员后台
-│   │   ├── components/            # 离线二维码、状态徽章等组件
+│   │   ├── pages/                 # /launcher 活动大厅、/setup 4步筹备向导、/booth 拍摄端、/share 分享台、/admin 后台
+│   │   ├── components/            # 离线二维码、高定 SVG 饰件等组件
 │   │   └── api/                   # REST & WebSocket 客户端
 │   └── package.json
+├── scripts/                       # Windows 一键安装 (install_windows.ps1) 与崩溃守护启动 (start_alphabooth.ps1)
 └── hardware/
-    └── README.md                  # Windows Sony CrSDK、DNP DS-RX1HS 双队列与 Edge Kiosk 部署指南
+    ├── README.md                  # Windows Sony CrSDK、DNP DS-RX1HS 双队列与 Edge Kiosk 部署指南
+    └── sony_crsdk_bridge/         # Sony CrSDK C++ C-ABI 桥接工程 (CMakeLists.txt + .h/.cpp)
 ```
 
 ---
@@ -94,6 +96,8 @@ npm run dev
 ```
 
 打开浏览器访问：
+- **活动大厅**：`http://localhost:5173/launcher`（查看/新建活动、管理独立 Album 目录）
+- **4 步筹备向导**：`http://localhost:5173/setup`（活动名/日期/徽章、Album 路径检测、打印规格、PNG 相框、自动打印与联机试拍试打）
 - **触屏拍摄端**：`http://localhost:5173/booth`（左上角快速 5 连击输入 PIN `1234` 进入后台）
 - **iPad 分享台**：`http://localhost:5173/share`
 - **操作员后台**：`http://localhost:5173/admin`

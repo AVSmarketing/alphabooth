@@ -18,8 +18,8 @@
    - **自动关机温度**：`高`（婚礼/商业活动长时间取景防过热关机）
    - **节电开始时间**：`关`（配合假电池/常电适配器使用）
 
-### 1.2 CrSDK 二进制放置路径
-从 Sony 开发者官网下载 **Sony Camera Remote SDK (Windows x64)**，编译桥接动态库后按如下目录放置（不入 Git）：
+### 1.2 CrSDK 二进制放置路径与桥接 DLL 编译
+从 Sony 开发者官网下载 **Sony Camera Remote SDK (Windows x64)**，将厂商头文件与库文件放入本地目录（已被 `.gitignore` 忽略，不入 Git）：
 
 ```text
 hardware/sony_crsdk/
@@ -27,10 +27,18 @@ hardware/sony_crsdk/
 │   ├── Cr_Core.dll
 │   ├── CrAdapter/
 │   │   └── Cr_PTP_USB.dll
-│   └── alphabooth_sony_bridge.dll   # 封装 LiveView 与 Capture 导出函数供 ctypes 调用
-├── include/
-└── lib/
+│   └── alphabooth_sony_bridge.dll   # 由下方 CMake 工程编译生成
+├── include/                         # 放置 CameraRemote_SDK.h 等 Sony 头文件
+└── lib/                             # 放置 Cr_Core.lib
 ```
+
+在 Windows 上使用 Visual Studio 2022 + CMake 一键编译 `hardware/sony_crsdk_bridge/`：
+```powershell
+cd C:\alphabooth\hardware\sony_crsdk_bridge
+cmake -B build -A x64
+cmake --build build --config Release
+```
+编译完成后会自动在 `hardware/sony_crsdk/bin/` 生成 `alphabooth_sony_bridge.dll`，随后直接启用 Sony Provider 即可。
 
 ### 1.3 启用 Sony Provider
 设置环境变量：
