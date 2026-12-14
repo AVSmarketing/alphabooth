@@ -1,0 +1,351 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, connectEventSocket, resolveLanBaseUrl } from "../api/client";
+import { QrCodeBox } from "../components/QrCodeBox";
+import type { HealthResponse, PrintJobItem, SessionItem } from "../types";
+
+type BoothStage = "idle" | "capturing" | "compositing" | "preview";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export function BoothPage() {
+  const navigate = useNavigate();
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [stage, setStage] = useState<BoothStage>("idle");
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [shotProgress, setShotProgress] = useState<{ current: number; total: number }>({
+    current: 0,
+    total: 1,
+  });
+  const [flashActive, setFlashActive] = useState(false);
+  const [session, setSession] = useState<SessionItem | null>(null);
+  const [copies, setCopies] = useState(1);
+  const [printJob, setPrintJob] = useState<PrintJobItem | null>(null);
+  const [printingBusy, setPrintingBusy] = useState(false);
+  const [autoResetSec, setAutoResetSec] = useState(30);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Hidden top-left 5-tap admin PIN entry
+  const tapTimestampsRef = useRef<number[]>([]);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const data = await api.getHealth();
+      setHealth(data);
+    } catch {
+      // Keep last known health in offline resilience mode
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHealth();
+    const disconnect = connectEventSocket((msg) => {
+      if (msg.type === "event_updated") {
+        void loadHealth();
+      } else if (msg.type === "print_job_updated") {
+        const updated = msg.payload as PrintJobItem;
+        setPrintJob((prev) => (prev && prev.id === updated.id ? updated : prev));
+      }
+    });
+    return disconnect;
+  }, [loadHealth]);
+
+  const resetToIdle = useCallback(() => {
+    setStage("idle");
+    setSession(null);
+    setPrintJob(null);
+    setCopies(1);
+    setCountdown(null);
+    setErrorMsg(null);
+    setAutoResetSec(30);
+  }, []);
+
+  // 30-second auto-return timer on preview stage
+  useEffect(() => {
+    if (stage !== "preview") return;
+    setAutoResetSec(30);
+    const timer = window.setInterval(() => {
+      setAutoResetSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          resetToIdle();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [stage, resetToIdle]);
+
+  const handleSecretCornerTap = () => {
+    const now = Date.now();
+    const recent = tapTimestampsRef.current.filter((ts) => now - ts < 3000);
+    recent.push(now);
+    tapTimestampsRef.current = recent;
+    if (recent.length >= 5) {
+      tapTimestampsRef.current = [];
+      setPinInput("");
+      setPinError(null);
+      setPinModalOpen(true);
+    }
+  };
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinError(null);
+    try {
+      const res = await api.verifyPin(pinInput);
+      if (res.valid) {
+        setPinModalOpen(false);
+        navigate("/admin");
+      } else {
+        setPinError("PIN 码错误，请重试");
+        setPinInput("");
+      }
+    } catch {
+      setPinError("无法连接本地服务");
+    }
+  };
+
+  const handleStartCapture = async () => {
+    if (stage !== "idle") return;
+    setErrorMsg(null);
+    setStage("capturing");
+
+    try {
+      const started = await api.startSession();
+      const totalShots = started.template?.shot_count ?? health?.active_template.shot_count ?? 1;
+      const countdownSec = health?.active_event.countdown_seconds ?? 3;
+      setShotProgress({ current: 0, total: totalShots });
+
+      for (let i = 1; i <= totalShots; i += 1) {
+        setShotProgress({ current: i, total: totalShots });
+        for (let c = countdownSec; c >= 1; c -= 1) {
+          setCountdown(c);
+          await sleep(850);
+        }
+        setCountdown(null);
+        setFlashActive(true);
+        await api.captureShot(started.id);
+        await sleep(220);
+        setFlashActive(false);
+        if (i < totalShots) {
+          await sleep(500);
+        }
+      }
+
+      setStage("compositing");
+      const finalized = await api.finalizeSession(started.id);
+      setSession(finalized);
+      setCopies(1);
+      setPrintJob(null);
+      setStage("preview");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "拍摄过程出错，请重试");
+      setStage("idle");
+    }
+  };
+
+  const handlePrint = async () => {
+    if (!session || printingBusy) return;
+    setPrintingBusy(true);
+    setErrorMsg(null);
+    setAutoResetSec(30);
+    try {
+      const job = await api.createPrintJob(session.id, copies);
+      setPrintJob(job);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "提交打印失败");
+    } finally {
+      setPrintingBusy(false);
+    }
+  };
+
+  const maxCopies = health?.active_event.max_copies ?? 4;
+  const lanBase = resolveLanBaseUrl(health);
+  const downloadQrUrl = session ? `${lanBase}${session.download_url}` : "";
+
+  return (
+    <div className="booth-root">
+      {/* Hidden top-left 5-tap admin trigger */}
+      <button
+        type="button"
+        aria-label="Admin Hidden Trigger"
+        className="secret-corner-btn"
+        onClick={handleSecretCornerTap}
+      />
+
+      {flashActive && <div className="shutter-flash" />}
+
+      {stage === "idle" && (
+        <div className="booth-idle" onClick={() => void handleStartCapture()}>
+          <div className="booth-badge">100% 离线高速出片 · ALPHABOOTH</div>
+          <h1 className="booth-title">{health?.active_event.name ?? "AlphaBooth 现场拍照"}</h1>
+          <p className="booth-subtitle">
+            当前模板：{health?.active_template.name ?? "加载中..."}（
+            {health?.active_template.shot_count ?? 3} 连拍 · 300 DPI 热升华即拍即印）
+          </p>
+
+          <button type="button" className="btn-primary btn-giant">
+            点击屏幕开始拍摄
+          </button>
+
+          {errorMsg && <div className="alert-error">{errorMsg}</div>}
+
+          <div className="booth-footer-hint">
+            相机：{health?.camera.connected ? "已就绪" : "未连接"} · 打印机：
+            {health?.printer.connected
+              ? `已就绪 (余纸 ${health.printer.media_remaining ?? "--"})`
+              : "未连接"}
+          </div>
+        </div>
+      )}
+
+      {stage === "capturing" && (
+        <div className="booth-liveview-stage">
+          <div className="liveview-topbar">
+            <span>
+              第 {shotProgress.current} / {shotProgress.total} 张
+            </span>
+            <span>请看镜头，保持微笑</span>
+          </div>
+
+          <div className="liveview-frame-wrap">
+            <img
+              src="/api/camera/liveview"
+              alt="Camera LiveView"
+              className="liveview-mirrored"
+            />
+            {countdown !== null && <div className="countdown-overlay">{countdown}</div>}
+          </div>
+        </div>
+      )}
+
+      {stage === "compositing" && (
+        <div className="booth-center-status">
+          <div className="spinner" />
+          <h2>正在合成 300 DPI 高清成片...</h2>
+          <p>请稍候片刻</p>
+        </div>
+      )}
+
+      {stage === "preview" && session && (
+        <div className="booth-preview">
+          <div className="preview-left">
+            {session.image_url && (
+              <img
+                src={session.image_url}
+                alt="300 DPI Composite Preview"
+                className="preview-composite-img"
+              />
+            )}
+          </div>
+
+          <div className="preview-right">
+            <h2>拍摄完成！</h2>
+            <p className="muted-text">选择打印份数，或直接使用手机扫码下载高清原图</p>
+
+            <div className="copy-selector">
+              <span>打印份数</span>
+              <div className="copy-controls">
+                <button
+                  type="button"
+                  className="btn-secondary btn-icon"
+                  onClick={() => {
+                    setCopies((c) => Math.max(1, c - 1));
+                    setAutoResetSec(30);
+                  }}
+                >
+                  −
+                </button>
+                <span className="copy-value">{copies} 份</span>
+                <button
+                  type="button"
+                  className="btn-secondary btn-icon"
+                  onClick={() => {
+                    setCopies((c) => Math.min(maxCopies, c + 1));
+                    setAutoResetSec(30);
+                  }}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn-primary btn-large"
+              disabled={printingBusy}
+              onClick={() => void handlePrint()}
+            >
+              {printingBusy ? "提交中..." : `立即打印 (${copies} 份)`}
+            </button>
+
+            {printJob && (
+              <div className={`print-status-pill status-${printJob.status}`}>
+                打印状态：
+                {printJob.status === "queued" && "排队等待打印..."}
+                {printJob.status === "printing" && "DNP 热升华正在出片..."}
+                {printJob.status === "completed" && "打印完成，请在出纸口取片！"}
+                {printJob.status === "failed" && `打印异常：${printJob.error_message ?? "请联系工作人员"}`}
+                {printJob.status === "cancelled" && "打印任务已取消"}
+              </div>
+            )}
+
+            <div className="preview-qr-section">
+              <QrCodeBox
+                value={downloadQrUrl}
+                size={168}
+                caption="手机扫码直连局域网下载原图"
+              />
+            </div>
+
+            {errorMsg && <div className="alert-error">{errorMsg}</div>}
+
+            <button type="button" className="btn-secondary btn-large" onClick={resetToIdle}>
+              完成并返回首页 ({autoResetSec}s)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pinModalOpen && (
+        <div className="modal-backdrop" onClick={() => setPinModalOpen(false)}>
+          <div className="modal-card modal-pin" onClick={(e) => e.stopPropagation()}>
+            <h3>操作员后台验证</h3>
+            <p className="muted-text">请输入管理员 PIN 码（默认 1234）</p>
+            <form onSubmit={(e) => void handlePinSubmit(e)}>
+              <input
+                type="password"
+                inputMode="numeric"
+                className="text-input pin-input"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="输入 PIN"
+                autoFocus
+              />
+              {pinError && <div className="alert-error">{pinError}</div>}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPinModalOpen(false)}
+                >
+                  取消
+                </button>
+                <button type="submit" className="btn-primary">
+                  进入后台
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

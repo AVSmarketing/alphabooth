@@ -1,0 +1,214 @@
+"""End-to-end pytest suite for AlphaBooth backend MVP."""
+
+from __future__ import annotations
+
+import io
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.config import Settings
+from app.hardware.mock_camera import MockCameraProvider
+from app.hardware.mock_printer import MockPrinterProvider
+from app.main import create_app
+
+
+def _make_settings(tmp_path: Path, disk_warning_gb: float = 20.0) -> Settings:
+    return Settings(
+        data_dir=tmp_path / "data",
+        frontend_dist_dir=tmp_path / "nonexistent_dist",
+        admin_pin="1234",
+        camera_provider="mock",
+        printer_provider="mock",
+        disk_warning_gb=disk_warning_gb,
+        server_port=8000,
+        mock_print_delay_seconds=0.05,
+    )
+
+
+def _wait_for_print_status(client: TestClient, job_id: str, expected: str, timeout: float = 3.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        jobs = client.get("/api/print-jobs").json()
+        for job in jobs:
+            if job["id"] == job_id and job["status"] == expected:
+                return job
+        time.sleep(0.05)
+    raise AssertionError(f"Print job {job_id} did not reach status '{expected}' within {timeout}s")
+
+
+def test_health_presets_and_low_disk_warning(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path, disk_warning_gb=20.0))
+    with TestClient(app) as client:
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["offline_mode"] is True
+        assert body["sqlite_journal_mode"] == "wal"
+        assert body["camera"]["connected"] is True
+        assert body["printer"]["connected"] is True
+        assert body["printer"]["media_remaining"] == 700
+        assert body["disk"]["warning_threshold_gb"] == 20.0
+        assert body["active_event"]["id"] == "evt_default"
+        assert body["active_template"]["id"] == "4x6_grid3"
+
+        tpls = client.get("/api/templates").json()
+        tpl_ids = {t["id"] for t in tpls}
+        assert tpl_ids == {"4x6_single", "4x6_grid3", "2x6_strip4"}
+
+        assert client.post("/api/admin/verify-pin", json={"pin": "1234"}).json() == {"valid": True}
+        assert client.post("/api/admin/verify-pin", json={"pin": "9999"}).json() == {"valid": False}
+
+    # Verify low_disk_warning trips when free_gb < threshold
+    low_disk_app = create_app(settings=_make_settings(tmp_path / "low", disk_warning_gb=999_999.0))
+    with TestClient(low_disk_app) as client:
+        body = client.get("/api/health").json()
+        assert body["status"] == "warning"
+        assert body["disk"]["low_disk_warning"] is True
+
+
+def test_liveview_mjpeg_stream(tmp_path: Path) -> None:
+    app = create_app(
+        settings=_make_settings(tmp_path),
+        camera=MockCameraProvider(fps=15),
+    )
+    with TestClient(app) as client:
+        res = client.get("/api/camera/liveview?max_frames=2")
+        assert res.status_code == 200
+        assert "multipart/x-mixed-replace" in res.headers["content-type"]
+        assert b"--frame" in res.content
+        assert b"\xff\xd8\xff" in res.content  # JPEG SOI marker
+
+
+def test_full_capture_composite_thumb_download_and_ws_broadcast(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/events") as ws:
+            welcome = ws.receive_json()
+            assert welcome["type"] == "connected"
+
+            # 1) Start session with 2x6_strip4 (4 shots, 1200x1800 @ 300 DPI)
+            start_res = client.post("/api/sessions/start", json={"template_id": "2x6_strip4"})
+            assert start_res.status_code == 200
+            session_id = start_res.json()["id"]
+            assert start_res.json()["template"]["shot_count"] == 4
+
+            # 2) Capture 4 shots
+            for idx in range(1, 5):
+                cap_res = client.post(f"/api/sessions/{session_id}/capture")
+                assert cap_res.status_code == 200
+                assert cap_res.json()["shot_number"] == idx
+
+            # 3) Finalize -> 300 DPI composite + 600px thumbnail + WS session_ready
+            fin_res = client.post(f"/api/sessions/{session_id}/finalize")
+            assert fin_res.status_code == 200
+            fin_body = fin_res.json()
+            assert fin_body["status"] == "ready"
+            assert fin_body["raw_count"] == 4
+
+            ws_msg = ws.receive_json()
+            assert ws_msg["type"] == "session_ready"
+            assert ws_msg["payload"]["id"] == session_id
+
+        # 4) Validate 300 DPI composite dimensions and DPI metadata
+        img_res = client.get(f"/api/sessions/{session_id}/image")
+        assert img_res.status_code == 200
+        with Image.open(io.BytesIO(img_res.content)) as comp:
+            assert comp.size == (1200, 1800)
+            dpi = comp.info.get("dpi")
+            assert dpi is not None
+            assert round(dpi[0]) == 300 and round(dpi[1]) == 300
+
+        # 5) Validate 600px thumbnail for iPad share station
+        thumb_res = client.get(f"/api/sessions/{session_id}/thumb")
+        assert thumb_res.status_code == 200
+        with Image.open(io.BytesIO(thumb_res.content)) as thumb:
+            assert thumb.size[0] == 600
+            assert thumb.size[1] == 900
+
+        # 6) Validate offline mobile download page
+        dl_res = client.get(f"/download/{session_id}")
+        assert dl_res.status_code == 200
+        assert f"/api/sessions/{session_id}/image?download=1" in dl_res.text
+        assert "http://cdn" not in dl_res.text and "https://cdn" not in dl_res.text
+
+
+def test_print_queue_complete_fail_retry_and_shares(tmp_path: Path) -> None:
+    mock_printer = MockPrinterProvider(print_delay_seconds=0.05, initial_media_remaining=100)
+    app = create_app(settings=_make_settings(tmp_path), printer=mock_printer)
+
+    with TestClient(app) as client:
+        # Prepare a ready 4x6_single session
+        session_id = client.post("/api/sessions/start", json={"template_id": "4x6_single"}).json()["id"]
+        client.post(f"/api/sessions/{session_id}/capture")
+        fin = client.post(f"/api/sessions/{session_id}/finalize")
+        assert fin.status_code == 200
+
+        # 1) Normal print job succeeds and decrements media_remaining
+        job1 = client.post("/api/print-jobs", json={"session_id": session_id, "copies": 2}).json()
+        assert job1["printer_profile"] == "4x6"
+        completed = _wait_for_print_status(client, job1["id"], "completed")
+        assert completed["attempts"] == 1
+        assert mock_printer.get_status().media_remaining == 98
+
+        # 2) Simulated failure -> retry -> succeeds
+        mock_printer.fail_next_print = True
+        job2 = client.post("/api/print-jobs", json={"session_id": session_id, "copies": 1}).json()
+        failed = _wait_for_print_status(client, job2["id"], "failed")
+        assert "paper jam" in (failed["error_message"] or "")
+
+        retry_res = client.post(f"/api/print-jobs/{job2['id']}/retry")
+        assert retry_res.status_code == 200
+        retried_done = _wait_for_print_status(client, job2["id"], "completed")
+        assert retried_done["attempts"] == 2
+        assert mock_printer.get_status().media_remaining == 97
+
+        # 3) Offline share queue (email & whatsapp)
+        s1 = client.post(
+            "/api/shares",
+            json={"session_id": session_id, "channel": "email", "recipient": "bride@example.com"},
+        )
+        assert s1.status_code == 200
+        assert s1.json()["status"] == "pending"
+
+        s2 = client.post(
+            "/api/shares",
+            json={"session_id": session_id, "channel": "whatsapp", "recipient": "+60123456789"},
+        )
+        assert s2.status_code == 200
+        shares = client.get("/api/shares").json()
+        assert len(shares) == 2
+
+
+def test_event_creation_update_and_activation(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/events",
+            json={
+                "name": "KLCC Gala Night 2026",
+                "active_template_id": "4x6_single",
+                "countdown_seconds": 5,
+                "max_copies": 3,
+                "activate": True,
+            },
+        )
+        assert created.status_code == 200
+        event_id = created.json()["id"]
+
+        health = client.get("/api/health").json()
+        assert health["active_event"]["id"] == event_id
+        assert health["active_template"]["id"] == "4x6_single"
+
+        patched = client.patch(
+            f"/api/events/{event_id}",
+            json={"active_template_id": "2x6_strip4"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["active_template_id"] == "2x6_strip4"
+
+        reactivated = client.post("/api/events/evt_default/activate")
+        assert reactivated.status_code == 200
+        assert client.get("/api/health").json()["active_event"]["id"] == "evt_default"

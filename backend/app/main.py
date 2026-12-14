@@ -1,0 +1,825 @@
+"""FastAPI application entrypoint for AlphaBooth offline-first photobooth."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import re
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import Settings, load_settings
+from app.database import Database
+from app.hardware import (
+    CameraProvider,
+    DnpWindowsPrinterProvider,
+    MockCameraProvider,
+    MockPrinterProvider,
+    PrinterProvider,
+    SonyCrSdkCameraProvider,
+)
+from app.models import (
+    EventCreateRequest,
+    EventUpdateRequest,
+    PinVerifyRequest,
+    PrintJobCreateRequest,
+    SessionStartRequest,
+    ShareCreateRequest,
+)
+from app.services.compositor import compose_session_images
+from app.services.print_worker import PrintQueueWorker
+from app.services.ws_hub import WebSocketHub
+from app.utils import get_disk_free_gb, get_lan_ipv4_addresses, utc_now_iso
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", name.lower()).strip("-")
+    if not slug:
+        slug = "event"
+    return f"{slug}-{uuid.uuid4().hex[:6]}"
+
+
+def _serialize_template(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    data["slots"] = json.loads(data.pop("slots_json"))
+    data["is_builtin"] = bool(data["is_builtin"])
+    return data
+
+
+def _serialize_event(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    data["is_active"] = bool(data["is_active"])
+    return data
+
+
+def _serialize_session(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    raw_files = json.loads(data.pop("raw_files_json") or "[]")
+    session_id = data["id"]
+    data["raw_count"] = len(raw_files)
+    data["image_url"] = f"/api/sessions/{session_id}/image" if data.get("composite_path") else None
+    data["thumb_url"] = f"/api/sessions/{session_id}/thumb" if data.get("thumb_path") else None
+    data["download_url"] = f"/download/{session_id}"
+    data.pop("composite_path", None)
+    data.pop("thumb_path", None)
+    return data
+
+
+def _build_camera_provider(settings: Settings) -> CameraProvider:
+    if settings.camera_provider == "sony_crsdk":
+        return SonyCrSdkCameraProvider(dll_path=settings.sony_crsdk_dll)
+    return MockCameraProvider(fps=10)
+
+
+def _build_printer_provider(settings: Settings) -> PrinterProvider:
+    if settings.printer_provider == "dnp_windows":
+        return DnpWindowsPrinterProvider(
+            queue_4x6=settings.dnp_queue_4x6,
+            queue_2x6_cut=settings.dnp_queue_2x6_cut,
+        )
+    return MockPrinterProvider(print_delay_seconds=settings.mock_print_delay_seconds)
+
+
+def create_app(
+    settings: Settings | None = None,
+    camera: CameraProvider | None = None,
+    printer: PrinterProvider | None = None,
+) -> FastAPI:
+    """Create and configure a FastAPI AlphaBooth application instance."""
+    cfg = settings or load_settings()
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
+
+    db = Database(cfg.db_path)
+    cam = camera or _build_camera_provider(cfg)
+    prt = printer or _build_printer_provider(cfg)
+    ws_hub = WebSocketHub()
+    print_worker = PrintQueueWorker(db=db, printer=prt, ws_hub=ws_hub)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await print_worker.start()
+        try:
+            yield
+        finally:
+            await print_worker.stop()
+
+    app = FastAPI(
+        title="AlphaBooth Offline Photobooth API",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Expose internals on app.state for tests and diagnostics
+    app.state.settings = cfg
+    app.state.db = db
+    app.state.camera = cam
+    app.state.printer = prt
+    app.state.ws_hub = ws_hub
+    app.state.print_worker = print_worker
+
+    def _get_active_event_and_template() -> tuple[dict[str, Any], dict[str, Any]]:
+        with db.connect() as conn:
+            event_row = conn.execute(
+                "SELECT * FROM events WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
+            if event_row is None:
+                event_row = conn.execute(
+                    "SELECT * FROM events ORDER BY created_at DESC LIMIT 1"
+                ).fetchone()
+            if event_row is None:
+                raise HTTPException(status_code=500, detail="No event configured")
+            tpl_row = conn.execute(
+                "SELECT * FROM templates WHERE id = ?",
+                (event_row["active_template_id"],),
+            ).fetchone()
+            if tpl_row is None:
+                raise HTTPException(status_code=500, detail="Active template not found")
+            return _serialize_event(event_row), _serialize_template(tpl_row)
+
+    # ------------------------------------------------------------------
+    # System health & admin PIN
+    # ------------------------------------------------------------------
+    @app.get("/api/health")
+    def get_health() -> dict[str, Any]:
+        disk_free_gb = get_disk_free_gb(cfg.data_dir)
+        low_disk_warning = disk_free_gb < cfg.disk_warning_gb
+        lan_ips = get_lan_ipv4_addresses()
+        lan_urls = [f"http://{ip}:{cfg.server_port}" for ip in lan_ips]
+        active_event, active_template = _get_active_event_and_template()
+
+        with db.connect() as conn:
+            session_count = int(
+                conn.execute("SELECT COUNT(*) FROM sessions WHERE status = 'ready'").fetchone()[0]
+            )
+            queued_prints = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM print_jobs WHERE status IN ('queued', 'printing')"
+                ).fetchone()[0]
+            )
+            pending_shares = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM share_queue WHERE status = 'pending'"
+                ).fetchone()[0]
+            )
+
+        return {
+            "status": "warning" if low_disk_warning else "ok",
+            "offline_mode": True,
+            "sqlite_journal_mode": db.get_journal_mode(),
+            "camera": cam.get_status().to_dict(),
+            "printer": prt.get_status().to_dict(),
+            "disk": {
+                "data_dir": str(cfg.data_dir),
+                "free_gb": disk_free_gb,
+                "warning_threshold_gb": cfg.disk_warning_gb,
+                "low_disk_warning": low_disk_warning,
+            },
+            "network": {
+                "lan_ips": lan_ips,
+                "lan_urls": lan_urls,
+                "share_urls": [f"{base}/share" for base in lan_urls],
+                "booth_url": f"http://127.0.0.1:{cfg.server_port}/booth",
+            },
+            "stats": {
+                "ready_sessions": session_count,
+                "active_print_jobs": queued_prints,
+                "pending_shares": pending_shares,
+            },
+            "active_event": active_event,
+            "active_template": active_template,
+        }
+
+    @app.post("/api/admin/verify-pin")
+    def verify_pin(payload: PinVerifyRequest) -> dict[str, bool]:
+        return {"valid": payload.pin == cfg.admin_pin}
+
+    # ------------------------------------------------------------------
+    # Templates & Events
+    # ------------------------------------------------------------------
+    @app.get("/api/templates")
+    def list_templates() -> list[dict[str, Any]]:
+        with db.connect() as conn:
+            rows = conn.execute("SELECT * FROM templates ORDER BY shot_count ASC, id ASC").fetchall()
+        return [_serialize_template(r) for r in rows]
+
+    @app.get("/api/events")
+    def list_events() -> list[dict[str, Any]]:
+        with db.connect() as conn:
+            rows = conn.execute("SELECT * FROM events ORDER BY is_active DESC, created_at DESC").fetchall()
+        return [_serialize_event(r) for r in rows]
+
+    @app.post("/api/events")
+    async def create_event(payload: EventCreateRequest) -> dict[str, Any]:
+        event_id = f"evt_{uuid.uuid4().hex[:8]}"
+        now = utc_now_iso()
+        with db.connect() as conn:
+            tpl = conn.execute(
+                "SELECT id FROM templates WHERE id = ?", (payload.active_template_id,)
+            ).fetchone()
+            if tpl is None:
+                raise HTTPException(status_code=400, detail="Unknown template_id")
+            if payload.activate:
+                conn.execute("UPDATE events SET is_active = 0")
+            conn.execute(
+                """
+                INSERT INTO events (
+                    id, name, slug, active_template_id, is_active,
+                    countdown_seconds, max_copies, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    payload.name.strip(),
+                    _slugify(payload.name),
+                    payload.active_template_id,
+                    1 if payload.activate else 0,
+                    payload.countdown_seconds,
+                    payload.max_copies,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        result = _serialize_event(row)
+        if payload.activate:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    @app.patch("/api/events/{event_id}")
+    async def update_event(event_id: str, payload: EventUpdateRequest) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+
+            new_name = payload.name.strip() if payload.name is not None else existing["name"]
+            new_tpl = (
+                payload.active_template_id
+                if payload.active_template_id is not None
+                else existing["active_template_id"]
+            )
+            if payload.active_template_id is not None:
+                tpl = conn.execute("SELECT id FROM templates WHERE id = ?", (new_tpl,)).fetchone()
+                if tpl is None:
+                    raise HTTPException(status_code=400, detail="Unknown template_id")
+
+            new_countdown = (
+                payload.countdown_seconds
+                if payload.countdown_seconds is not None
+                else existing["countdown_seconds"]
+            )
+            new_max_copies = (
+                payload.max_copies if payload.max_copies is not None else existing["max_copies"]
+            )
+
+            conn.execute(
+                """
+                UPDATE events
+                SET name = ?, active_template_id = ?, countdown_seconds = ?, max_copies = ?
+                WHERE id = ?
+                """,
+                (new_name, new_tpl, new_countdown, new_max_copies, event_id),
+            )
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        result = _serialize_event(row)
+        if result["is_active"]:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    @app.post("/api/events/{event_id}/activate")
+    async def activate_event(event_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            conn.execute("UPDATE events SET is_active = 0")
+            conn.execute("UPDATE events SET is_active = 1 WHERE id = ?", (event_id,))
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        result = _serialize_event(row)
+        await ws_hub.broadcast("event_updated", result)
+        return result
+
+    # ------------------------------------------------------------------
+    # Camera LiveView (MJPEG)
+    # ------------------------------------------------------------------
+    @app.get("/api/camera/liveview")
+    async def camera_liveview(max_frames: int = Query(default=0, ge=0, le=500)) -> StreamingResponse:
+        async def frame_generator() -> AsyncIterator[bytes]:
+            sent = 0
+            async for frame in cam.liveview_frames():
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    + f"Content-Length: {len(frame)}\r\n\r\n".encode("ascii")
+                    + frame
+                    + b"\r\n"
+                )
+                sent += 1
+                if max_frames > 0 and sent >= max_frames:
+                    break
+
+        return StreamingResponse(
+            frame_generator(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    # ------------------------------------------------------------------
+    # Capture Sessions & 300 DPI Compositor
+    # ------------------------------------------------------------------
+    @app.post("/api/sessions/start")
+    def start_session(payload: SessionStartRequest | None = None) -> dict[str, Any]:
+        req = payload or SessionStartRequest()
+        active_event, active_tpl = _get_active_event_and_template()
+        event_id = req.event_id or active_event["id"]
+        template_id = req.template_id or active_tpl["id"]
+
+        with db.connect() as conn:
+            evt = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if evt is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            tpl = conn.execute("SELECT * FROM templates WHERE id = ?", (template_id,)).fetchone()
+            if tpl is None:
+                raise HTTPException(status_code=404, detail="Template not found")
+
+            session_id = f"ses_{uuid.uuid4().hex[:10]}"
+            now = utc_now_iso()
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    id, event_id, template_id, status, raw_files_json, created_at
+                ) VALUES (?, ?, ?, 'capturing', '[]', ?)
+                """,
+                (session_id, event_id, template_id, now),
+            )
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+
+        result = _serialize_session(row)
+        result["template"] = _serialize_template(tpl)
+        return result
+
+    @app.post("/api/sessions/{session_id}/capture")
+    async def capture_shot(session_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+            tpl = conn.execute(
+                "SELECT * FROM templates WHERE id = ?", (row["template_id"],)
+            ).fetchone()
+            raw_files: list[str] = json.loads(row["raw_files_json"] or "[]")
+
+        shot_number = len(raw_files) + 1
+        session_dir = cfg.sessions_dir / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        target_path = session_dir / f"raw_{shot_number:02d}.jpg"
+
+        await asyncio.to_thread(cam.capture_to_file, target_path, shot_number)
+        raw_files.append(str(target_path))
+
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET raw_files_json = ? WHERE id = ?",
+                (json.dumps(raw_files), session_id),
+            )
+
+        return {
+            "session_id": session_id,
+            "shot_number": shot_number,
+            "required_shots": int(tpl["shot_count"]) if tpl else shot_number,
+            "raw_url": f"/api/sessions/{session_id}/raw/{shot_number - 1}",
+        }
+
+    @app.post("/api/sessions/{session_id}/finalize")
+    async def finalize_session(session_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+            tpl_row = conn.execute(
+                "SELECT * FROM templates WHERE id = ?", (row["template_id"],)
+            ).fetchone()
+            evt_row = conn.execute(
+                "SELECT * FROM events WHERE id = ?", (row["event_id"],)
+            ).fetchone()
+            raw_files = [Path(p) for p in json.loads(row["raw_files_json"] or "[]")]
+            if not raw_files:
+                raise HTTPException(status_code=400, detail="No captured shots in session")
+            conn.execute(
+                "UPDATE sessions SET status = 'compositing' WHERE id = ?", (session_id,)
+            )
+
+        session_dir = cfg.sessions_dir / session_id
+        try:
+            composite_path, thumb_path = await asyncio.to_thread(
+                compose_session_images,
+                raw_files,
+                dict(tpl_row),
+                session_dir,
+                str(evt_row["name"]) if evt_row else "ALPHABOOTH",
+            )
+        except Exception as exc:
+            with db.connect() as conn:
+                conn.execute("UPDATE sessions SET status = 'failed' WHERE id = ?", (session_id,))
+            raise HTTPException(status_code=500, detail=f"Compositing failed: {exc}") from exc
+
+        with db.connect() as conn:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET status = 'ready', composite_path = ?, thumb_path = ?
+                WHERE id = ?
+                """,
+                (str(composite_path), str(thumb_path), session_id),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+
+        serialized = _serialize_session(updated_row)
+        serialized["template_name"] = str(tpl_row["name"]) if tpl_row else ""
+        serialized["paper_size"] = str(tpl_row["paper_size"]) if tpl_row else "4x6"
+        await ws_hub.broadcast("session_ready", serialized)
+        return serialized
+
+    @app.get("/api/sessions")
+    def list_sessions(
+        limit: int = Query(default=50, ge=1, le=200),
+        status: str | None = Query(default="ready"),
+    ) -> list[dict[str, Any]]:
+        with db.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    """
+                    SELECT s.*, t.name AS template_name, t.paper_size AS paper_size
+                    FROM sessions s
+                    JOIN templates t ON t.id = s.template_id
+                    WHERE s.status = ?
+                    ORDER BY s.created_at DESC
+                    LIMIT ?
+                    """,
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT s.*, t.name AS template_name, t.paper_size AS paper_size
+                    FROM sessions s
+                    JOIN templates t ON t.id = s.template_id
+                    ORDER BY s.created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [_serialize_session(r) for r in rows]
+
+    @app.get("/api/sessions/{session_id}")
+    def get_session(session_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.*, t.name AS template_name, t.paper_size AS paper_size
+                FROM sessions s
+                JOIN templates t ON t.id = s.template_id
+                WHERE s.id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return _serialize_session(row)
+
+    @app.get("/api/sessions/{session_id}/image")
+    def get_session_image(
+        session_id: str,
+        download: bool = Query(default=False),
+    ) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT composite_path FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        if row is None or not row["composite_path"]:
+            raise HTTPException(status_code=404, detail="Composite image not ready")
+        path = Path(str(row["composite_path"]))
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Composite image missing on disk")
+        filename = f"alphabooth_{session_id}.jpg" if download else None
+        return FileResponse(path, media_type="image/jpeg", filename=filename)
+
+    @app.get("/api/sessions/{session_id}/thumb")
+    def get_session_thumb(session_id: str) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT thumb_path FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        if row is None or not row["thumb_path"]:
+            raise HTTPException(status_code=404, detail="Thumbnail not ready")
+        path = Path(str(row["thumb_path"]))
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Thumbnail missing on disk")
+        return FileResponse(
+            path,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/api/sessions/{session_id}/raw/{shot_index}")
+    def get_session_raw(session_id: str, shot_index: int) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT raw_files_json FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        raw_files = json.loads(row["raw_files_json"] or "[]")
+        if shot_index < 0 or shot_index >= len(raw_files):
+            raise HTTPException(status_code=404, detail="Raw shot index out of range")
+        path = Path(raw_files[shot_index])
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Raw image missing on disk")
+        return FileResponse(path, media_type="image/jpeg")
+
+    # ------------------------------------------------------------------
+    # Offline Mobile QR Download Page (/download/{session_id})
+    # ------------------------------------------------------------------
+    @app.get("/download/{session_id}", response_class=HTMLResponse)
+    def mobile_download_page(session_id: str) -> HTMLResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.id, s.status, s.created_at, e.name AS event_name
+                FROM sessions s
+                JOIN events e ON e.id = s.event_id
+                WHERE s.id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+        if row is None or row["status"] != "ready":
+            raise HTTPException(status_code=404, detail="Photo session not found or not ready")
+
+        safe_id = html.escape(str(row["id"]))
+        safe_event = html.escape(str(row["event_name"]))
+        page = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>{safe_event} - 照片下载</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px 40px;
+    }}
+    .card {{
+      width: 100%;
+      max-width: 460px;
+      background: #1e293b;
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+      text-align: center;
+    }}
+    h1 {{ font-size: 20px; margin: 0 0 6px; color: #fbbf24; }}
+    p {{ font-size: 13px; color: #94a3b8; margin: 0 0 16px; }}
+    img {{
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: block;
+      margin-bottom: 18px;
+    }}
+    .btn {{
+      display: block;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: #f59e0b;
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 16px;
+      text-decoration: none;
+      margin-bottom: 10px;
+    }}
+    .tip {{ font-size: 12px; color: #cbd5e1; margin-top: 8px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{safe_event}</h1>
+    <p>AlphaBooth 现场局域网高清原图</p>
+    <img src="/api/sessions/{safe_id}/image" alt="AlphaBooth Photo {safe_id}" />
+    <a class="btn" href="/api/sessions/{safe_id}/image?download=1" download="alphabooth_{safe_id}.jpg">
+      保存高清原图 (300 DPI)
+    </a>
+    <div class="tip">iPhone / iPad 用户也可长按上方照片选择“存储到照片”</div>
+  </div>
+</body>
+</html>"""
+        return HTMLResponse(content=page)
+
+    # ------------------------------------------------------------------
+    # Persistent Print Queue
+    # ------------------------------------------------------------------
+    @app.post("/api/print-jobs")
+    async def create_print_job(payload: PrintJobCreateRequest) -> dict[str, Any]:
+        with db.connect() as conn:
+            session_row = conn.execute(
+                """
+                SELECT s.id, s.status, t.paper_size
+                FROM sessions s
+                JOIN templates t ON t.id = s.template_id
+                WHERE s.id = ?
+                """,
+                (payload.session_id,),
+            ).fetchone()
+            if session_row is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+            if session_row["status"] != "ready":
+                raise HTTPException(status_code=400, detail="Session is not ready to print")
+
+            job_id = f"prt_{uuid.uuid4().hex[:10]}"
+            now = utc_now_iso()
+            printer_profile = str(session_row["paper_size"])
+            conn.execute(
+                """
+                INSERT INTO print_jobs (
+                    id, session_id, printer_profile, copies, status,
+                    error_message, attempts, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'queued', NULL, 0, ?, ?)
+                """,
+                (job_id, payload.session_id, printer_profile, payload.copies, now, now),
+            )
+            row = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+
+        job_dict = dict(row)
+        await ws_hub.broadcast("print_job_updated", job_dict)
+        print_worker.notify()
+        return job_dict
+
+    @app.get("/api/print-jobs")
+    def list_print_jobs(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM print_jobs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    @app.post("/api/print-jobs/{job_id}/retry")
+    async def retry_print_job(job_id: str) -> dict[str, Any]:
+        now = utc_now_iso()
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Print job not found")
+            if row["status"] not in ("failed", "cancelled"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot retry job in status '{row['status']}'",
+                )
+            conn.execute(
+                """
+                UPDATE print_jobs
+                SET status = 'queued', error_message = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, job_id),
+            )
+            updated = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+
+        job_dict = dict(updated)
+        await ws_hub.broadcast("print_job_updated", job_dict)
+        print_worker.notify()
+        return job_dict
+
+    @app.post("/api/print-jobs/{job_id}/cancel")
+    async def cancel_print_job(job_id: str) -> dict[str, Any]:
+        now = utc_now_iso()
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Print job not found")
+            if row["status"] != "queued":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Only queued jobs can be cancelled (current: '{row['status']}')",
+                )
+            conn.execute(
+                """
+                UPDATE print_jobs
+                SET status = 'cancelled', updated_at = ?
+                WHERE id = ?
+                """,
+                (now, job_id),
+            )
+            updated = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+
+        job_dict = dict(updated)
+        await ws_hub.broadcast("print_job_updated", job_dict)
+        return job_dict
+
+    # ------------------------------------------------------------------
+    # Offline Share Queue (Email / WhatsApp)
+    # ------------------------------------------------------------------
+    @app.post("/api/shares")
+    def enqueue_share(payload: ShareCreateRequest) -> dict[str, Any]:
+        now = utc_now_iso()
+        with db.connect() as conn:
+            sess = conn.execute(
+                "SELECT id FROM sessions WHERE id = ?", (payload.session_id,)
+            ).fetchone()
+            if sess is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+
+            share_id = f"shr_{uuid.uuid4().hex[:10]}"
+            conn.execute(
+                """
+                INSERT INTO share_queue (
+                    id, session_id, channel, recipient, status,
+                    error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?)
+                """,
+                (share_id, payload.session_id, payload.channel, payload.recipient.strip(), now, now),
+            )
+            row = conn.execute("SELECT * FROM share_queue WHERE id = ?", (share_id,)).fetchone()
+        return dict(row)
+
+    @app.get("/api/shares")
+    def list_shares(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM share_queue ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # WebSocket Realtime Hub
+    # ------------------------------------------------------------------
+    @app.websocket("/ws/events")
+    async def websocket_events(websocket: WebSocket) -> None:
+        await ws_hub.connect(websocket)
+        try:
+            await websocket.send_json({"type": "connected", "payload": {"offline_mode": True}})
+            while True:
+                data = await websocket.receive_text()
+                if data == "ping":
+                    await websocket.send_json({"type": "pong", "payload": {}})
+        except WebSocketDisconnect:
+            await ws_hub.disconnect(websocket)
+        except Exception:
+            await ws_hub.disconnect(websocket)
+
+    # ------------------------------------------------------------------
+    # Production SPA Static Hosting (frontend/dist)
+    # ------------------------------------------------------------------
+    dist_dir = cfg.frontend_dist_dir
+    assets_dir = dist_dir / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/booth", include_in_schema=False)
+    @app.get("/share", include_in_schema=False)
+    @app.get("/admin", include_in_schema=False)
+    def serve_spa() -> Any:
+        index_file = dist_dir / "index.html"
+        if index_file.exists():
+            return FileResponse(index_file)
+        return HTMLResponse(
+            "<h1>AlphaBooth Backend Running</h1>"
+            "<p>Frontend build not found in <code>frontend/dist</code>. "
+            "Run <code>npm run build</code> in <code>frontend/</code> or use Vite dev server.</p>"
+        )
+
+    return app
+
+
+app = create_app()
