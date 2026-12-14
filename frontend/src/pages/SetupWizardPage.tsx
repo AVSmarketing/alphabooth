@@ -207,11 +207,10 @@ export function SetupWizardPage() {
   };
 
   const goToStep = async (nextStep: WizardStep) => {
-    if (nextStep > step && !savedEventId) {
-      const created = await persistEvent(true);
-      if (!created) return;
-    } else if (savedEventId) {
-      await persistEvent(nextStep === 4);
+    setToast(null);
+    if (nextStep === 4) {
+      const saved = await persistEvent(true);
+      if (!saved) return;
     }
     setStep(nextStep);
   };
