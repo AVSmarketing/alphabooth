@@ -60,3 +60,7 @@ class ShareCreateRequest(BaseModel):
     session_id: str
     channel: Literal["email", "whatsapp"]
     recipient: str = Field(min_length=3, max_length=200)
+
+
+class SignatureApplyRequest(BaseModel):
+    png_data_url: str = Field(min_length=22, max_length=12_000_000)

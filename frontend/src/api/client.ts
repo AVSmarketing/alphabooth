@@ -144,6 +144,11 @@ export const api = {
     }>(`/api/sessions/${sessionId}/capture`, { method: "POST" }),
   finalizeSession: (sessionId: string) =>
     requestJson<SessionItem>(`/api/sessions/${sessionId}/finalize`, { method: "POST" }),
+  applySessionSignature: (sessionId: string, pngDataUrl: string) =>
+    requestJson<SessionItem>(`/api/sessions/${sessionId}/signature`, {
+      method: "POST",
+      body: JSON.stringify({ png_data_url: pngDataUrl }),
+    }),
   listSessions: (limit = 60) => requestJson<SessionItem[]>(`/api/sessions?limit=${limit}`),
 
   createPrintJob: (sessionId: string, copies: number) =>

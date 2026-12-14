@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import html
 import io
@@ -41,9 +42,11 @@ from app.models import (
     PrintJobCreateRequest,
     SessionStartRequest,
     ShareCreateRequest,
+    SignatureApplyRequest,
 )
 from app.services.compositor import (
     PHOTO_FILTER_PRESETS,
+    apply_signature_to_composite,
     compose_boomerang_gif,
     compose_session_images,
     render_frame_preview_bytes,
@@ -1059,6 +1062,51 @@ def create_app(
             filename=filename,
             headers={"Cache-Control": "public, max-age=3600"},
         )
+
+    @app.post("/api/sessions/{session_id}/signature")
+    async def apply_session_signature(
+        session_id: str,
+        payload: SignatureApplyRequest,
+    ) -> dict[str, Any]:
+        with db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.*, t.name AS template_name, t.paper_size AS paper_size, t.dpi AS dpi
+                FROM sessions s
+                JOIN templates t ON t.id = s.template_id
+                WHERE s.id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+        if row is None or row["status"] != "ready":
+            raise HTTPException(status_code=404, detail="Session not found or not ready")
+        if not row["composite_path"] or not row["thumb_path"]:
+            raise HTTPException(status_code=400, detail="Composite image not ready")
+
+        data_url = payload.png_data_url.strip()
+        if "," not in data_url or not data_url.startswith("data:image/png;base64,"):
+            raise HTTPException(status_code=400, detail="Signature must be a PNG base64 data URL")
+
+        try:
+            sig_bytes = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid base64 PNG data: {exc}") from exc
+
+        try:
+            await asyncio.to_thread(
+                apply_signature_to_composite,
+                Path(str(row["composite_path"])),
+                Path(str(row["thumb_path"])),
+                sig_bytes,
+                int(row["dpi"] or 300),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to apply signature: {exc}") from exc
+
+        serialized = _serialize_session(row)
+        serialized["updated_at"] = utc_now_iso()
+        await ws_hub.broadcast("session_updated", serialized)
+        return serialized
 
     # ------------------------------------------------------------------
     # Offline Mobile QR Download Page (/download/{session_id})

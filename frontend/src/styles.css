@@ -2135,6 +2135,80 @@ a {
   letter-spacing: 0.1em;
 }
 
+/* Signature Modal */
+.modal-signature {
+  max-width: 920px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sig-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #0c0a08;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.sig-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  max-height: 62vh;
+  line-height: 0;
+}
+
+.sig-base-img {
+  max-width: 100%;
+  max-height: 62vh;
+  display: block;
+  border-radius: 4px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.sig-draw-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.sig-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sig-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ink-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ink-dot-active {
+  transform: scale(1.16);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(214, 183, 123, 0.35);
+}
+
 @media (max-width: 960px) {
   .booth-preview,
   .modal-share,

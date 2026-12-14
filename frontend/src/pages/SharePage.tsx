@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, connectEventSocket, resolveLanBaseUrl } from "../api/client";
 import { QrCodeBox } from "../components/QrCodeBox";
+import { SignatureModal } from "../components/SignatureModal";
 import type { HealthResponse, SessionItem } from "../types";
 
 type GalleryFilter = "all" | "4x6" | "2x6_cut";
@@ -12,6 +13,8 @@ export function SharePage() {
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [selected, setSelected] = useState<SessionItem | null>(null);
   const [modalTab, setModalTab] = useState<"photo" | "gif">("photo");
+  const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [imgBust, setImgBust] = useState(0);
 
   // Reprint & offline share state inside modal
   const [reprintCopies, setReprintCopies] = useState(1);
@@ -39,6 +42,8 @@ export function SharePage() {
           if (prev.some((s) => s.id === incoming.id)) return prev;
           return [incoming, ...prev];
         });
+      } else if (msg.type === "session_updated") {
+        setImgBust(Date.now());
       } else if (msg.type === "event_updated") {
         void loadInitial();
       }
@@ -155,7 +160,7 @@ export function SharePage() {
                   {item.gif_url && <span className="gif-corner-badge">GIF</span>}
                   {item.thumb_url && (
                     <img
-                      src={item.thumb_url}
+                      src={imgBust ? `${item.thumb_url}?v=${imgBust}` : item.thumb_url}
                       alt={item.id}
                       loading="lazy"
                       className="gallery-thumb"
@@ -204,7 +209,7 @@ export function SharePage() {
               ) : (
                 selected.image_url && (
                   <img
-                    src={selected.image_url}
+                    src={imgBust ? `${selected.image_url}?v=${imgBust}` : selected.image_url}
                     alt={selected.id}
                     className="share-modal-img"
                   />
@@ -215,13 +220,24 @@ export function SharePage() {
             <div className="share-modal-right">
               <div className="modal-header-row">
                 <h3>照片分享与补打</h3>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setSelected(null)}
-                >
-                  关闭
-                </button>
+                <div className="row-actions">
+                  {selected.image_url && (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => setSigModalOpen(true)}
+                    >
+                      手写签名
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSelected(null)}
+                  >
+                    关闭
+                  </button>
+                </div>
               </div>
 
               <div className="preview-qr-row">
@@ -303,6 +319,19 @@ export function SharePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {sigModalOpen && selected?.image_url && (
+        <SignatureModal
+          imageUrl={imgBust ? `${selected.image_url}?v=${imgBust}` : selected.image_url}
+          onCancel={() => setSigModalOpen(false)}
+          onSave={async (pngDataUrl) => {
+            await api.applySessionSignature(selected.id, pngDataUrl);
+            setImgBust(Date.now());
+            setModalTab("photo");
+            setSigModalOpen(false);
+          }}
+        />
       )}
     </div>
   );

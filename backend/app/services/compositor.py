@@ -700,3 +700,69 @@ def compose_boomerang_gif(
     finally:
         for bf in base_frames:
             bf.close()
+
+
+def apply_signature_to_composite(
+    composite_path: Path,
+    thumb_path: Path,
+    signature_png_bytes: bytes,
+    dpi: int = 300,
+) -> tuple[Path, Path]:
+    """Alpha-composite a guest handwritten signature PNG onto the 300 DPI print and refresh 600px thumb.
+
+    Keeps a lossless backup of the unsigned composite so guests can re-sign cleanly without generational loss.
+    """
+    if not composite_path.exists():
+        raise FileNotFoundError(f"Composite image missing: {composite_path}")
+
+    backup_path = composite_path.with_name("composite_unsigned_300dpi.jpg")
+    if not backup_path.exists():
+        atomic_write_bytes(backup_path, composite_path.read_bytes())
+
+    sig_path = composite_path.with_name("signature.png")
+    atomic_write_bytes(sig_path, signature_png_bytes)
+
+    with Image.open(backup_path) as base_src:
+        base_rgba = base_src.convert("RGBA")
+    try:
+        with Image.open(io.BytesIO(signature_png_bytes)) as sig_src:
+            sig_rgba = sig_src.convert("RGBA")
+        try:
+            if sig_rgba.size != base_rgba.size:
+                resized_sig = sig_rgba.resize(base_rgba.size, Image.Resampling.LANCZOS)
+                sig_rgba.close()
+                sig_rgba = resized_sig
+
+            blended = Image.alpha_composite(base_rgba, sig_rgba)
+            final_rgb = blended.convert("RGB")
+            blended.close()
+            try:
+                comp_buf = io.BytesIO()
+                final_rgb.save(
+                    comp_buf,
+                    format="JPEG",
+                    quality=95,
+                    dpi=(dpi, dpi),
+                    subsampling=0,
+                )
+                atomic_write_bytes(composite_path, comp_buf.getvalue())
+                comp_buf.close()
+
+                thumb_w = 600
+                thumb_h = max(1, int(round(final_rgb.height * (thumb_w / float(final_rgb.width)))))
+                thumb_img = final_rgb.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
+                try:
+                    thumb_buf = io.BytesIO()
+                    thumb_img.save(thumb_buf, format="JPEG", quality=82, optimize=True)
+                    atomic_write_bytes(thumb_path, thumb_buf.getvalue())
+                    thumb_buf.close()
+                finally:
+                    thumb_img.close()
+            finally:
+                final_rgb.close()
+        finally:
+            sig_rgba.close()
+    finally:
+        base_rgba.close()
+
+    return composite_path, thumb_path

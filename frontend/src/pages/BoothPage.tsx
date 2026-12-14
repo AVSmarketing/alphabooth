@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, connectEventSocket, resolveLanBaseUrl } from "../api/client";
 import { AtelierCrest, BotanicalDivider } from "../components/LuxuryOrnaments";
 import { QrCodeBox } from "../components/QrCodeBox";
+import { SignatureModal } from "../components/SignatureModal";
 import type { HealthResponse, PrintJobItem, SessionItem } from "../types";
 
 type BoothStage = "idle" | "capturing" | "compositing" | "preview";
@@ -24,6 +25,8 @@ export function BoothPage() {
   const [session, setSession] = useState<SessionItem | null>(null);
   const [previewTab, setPreviewTab] = useState<"photo" | "gif">("photo");
   const [captureMode, setCaptureMode] = useState<"photo" | "boomerang">("photo");
+  const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [imgVersion, setImgVersion] = useState(0);
   const [copies, setCopies] = useState(1);
   const [printJob, setPrintJob] = useState<PrintJobItem | null>(null);
   const [printingBusy, setPrintingBusy] = useState(false);
@@ -72,9 +75,9 @@ export function BoothPage() {
     setAutoResetSec(defaultAutoReset);
   }, [defaultAutoReset]);
 
-  // Auto-return timer on preview stage
+  // Auto-return timer on preview stage (paused while guest is signing)
   useEffect(() => {
-    if (stage !== "preview") return;
+    if (stage !== "preview" || sigModalOpen) return;
     setAutoResetSec(defaultAutoReset);
     const timer = window.setInterval(() => {
       setAutoResetSec((prev) => {
@@ -87,7 +90,7 @@ export function BoothPage() {
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [stage, defaultAutoReset, resetToIdle]);
+  }, [stage, sigModalOpen, defaultAutoReset, resetToIdle]);
 
   const handleSecretCornerTap = () => {
     const now = Date.now();
@@ -349,7 +352,7 @@ export function BoothPage() {
             ) : (
               session.image_url && (
                 <img
-                  src={session.image_url}
+                  src={imgVersion ? `${session.image_url}?v=${imgVersion}` : session.image_url}
                   alt="300 DPI Composite Preview"
                   className="preview-composite-img"
                 />
@@ -371,7 +374,7 @@ export function BoothPage() {
                   className="btn-secondary btn-icon"
                   onClick={() => {
                     setCopies((c) => Math.max(1, c - 1));
-                    setAutoResetSec(30);
+                    setAutoResetSec(defaultAutoReset);
                   }}
                 >
                   −
@@ -382,7 +385,7 @@ export function BoothPage() {
                   className="btn-secondary btn-icon"
                   onClick={() => {
                     setCopies((c) => Math.min(maxCopies, c + 1));
-                    setAutoResetSec(30);
+                    setAutoResetSec(defaultAutoReset);
                   }}
                 >
                   +
@@ -391,14 +394,26 @@ export function BoothPage() {
               <div className="small-note">宾客专属热升华纪念相片</div>
             </div>
 
-            <button
-              type="button"
-              className="btn-primary btn-large"
-              disabled={printingBusy}
-              onClick={() => void handlePrint()}
-            >
-              {printingBusy ? "提交打印中..." : `立即打印 (${copies} 份)`}
-            </button>
+            <div className="form-row-2">
+              <button
+                type="button"
+                className="btn-secondary btn-large"
+                onClick={() => {
+                  setPreviewTab("photo");
+                  setSigModalOpen(true);
+                }}
+              >
+                手写签名 / 祝福
+              </button>
+              <button
+                type="button"
+                className="btn-primary btn-large"
+                disabled={printingBusy}
+                onClick={() => void handlePrint()}
+              >
+                {printingBusy ? "提交中..." : `立即打印 (${copies} 份)`}
+              </button>
+            </div>
 
             {printJob && (
               <div className={`print-status-pill status-${printJob.status}`}>
@@ -431,6 +446,19 @@ export function BoothPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {sigModalOpen && session?.image_url && (
+        <SignatureModal
+          imageUrl={imgVersion ? `${session.image_url}?v=${imgVersion}` : session.image_url}
+          onCancel={() => setSigModalOpen(false)}
+          onSave={async (pngDataUrl) => {
+            await api.applySessionSignature(session.id, pngDataUrl);
+            setImgVersion(Date.now());
+            setPreviewTab("photo");
+            setSigModalOpen(false);
+          }}
+        />
       )}
 
       {pinModalOpen && (

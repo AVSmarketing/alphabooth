@@ -443,3 +443,39 @@ def test_36_luxury_frame_styles_and_multi_size_preview(tmp_path: Path) -> None:
         assert upd.status_code == 200
         assert upd.json()["ui_theme"] == "ivory_gold"
         assert upd.json()["photo_filter"] == "soft_bright"
+
+
+def test_guest_signature_overlay_on_300dpi_composite(tmp_path: Path) -> None:
+    import base64
+
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        sid = client.post("/api/sessions/start", json={"template_id": "4x6_single"}).json()["id"]
+        client.post(f"/api/sessions/{sid}/capture")
+        fin = client.post(f"/api/sessions/{sid}/finalize")
+        assert fin.status_code == 200
+
+        # Draw a bright gold signature stroke at pixel (200, 200) on transparent RGBA PNG
+        sig = Image.new("RGBA", (900, 600), (0, 0, 0, 0))
+        for x in range(80, 140):
+            for y in range(80, 140):
+                sig.putpixel((x, y), (245, 210, 80, 255))
+        buf = io.BytesIO()
+        sig.save(buf, format="PNG")
+        sig.close()
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        res = client.post(
+            f"/api/sessions/{sid}/signature",
+            json={"png_data_url": f"data:image/png;base64,{b64}"},
+        )
+        assert res.status_code == 200
+
+        # Verify 300 DPI composite has the gold signature baked in and retains 300 DPI
+        comp_bytes = client.get(f"/api/sessions/{sid}/image").content
+        with Image.open(io.BytesIO(comp_bytes)) as comp:
+            assert comp.size == (1800, 1200)
+            dpi = comp.info.get("dpi")
+            assert dpi is not None and round(dpi[0]) == 300
+            r, g, b = comp.getpixel((220, 220))
+            assert r > 200 and g > 170 and b < 120

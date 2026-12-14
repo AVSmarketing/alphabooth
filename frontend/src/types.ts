@@ -181,6 +181,7 @@ export interface WsEventMessage {
     | "connected"
     | "pong"
     | "session_ready"
+    | "session_updated"
     | "print_job_updated"
     | "event_updated"
     | "share_updated";
