@@ -3,10 +3,13 @@ import { api, connectEventSocket, resolveLanBaseUrl } from "../api/client";
 import { QrCodeBox } from "../components/QrCodeBox";
 import type { HealthResponse, SessionItem } from "../types";
 
+type GalleryFilter = "all" | "4x6" | "2x6_cut";
+
 export function SharePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [filter, setFilter] = useState<GalleryFilter>("all");
   const [selected, setSelected] = useState<SessionItem | null>(null);
 
   // Reprint & offline share state inside modal
@@ -52,10 +55,10 @@ export function SharePage() {
 
   const handleReprint = async () => {
     if (!selected) return;
-    setReprintFeedback("正在提交打印队列...");
+    setReprintFeedback("正在提交 DNP 打印队列...");
     try {
       await api.createPrintJob(selected.id, reprintCopies);
-      setReprintFeedback(`已提交补打 ${reprintCopies} 份至 DNP 打印队列`);
+      setReprintFeedback(`已提交补打 ${reprintCopies} 份至 DNP 热升华队列`);
     } catch (err) {
       setReprintFeedback(err instanceof Error ? err.message : "提交补打失败");
     }
@@ -74,53 +77,97 @@ export function SharePage() {
     }
   };
 
+  const filteredSessions = sessions.filter((s) => {
+    if (filter === "all") return true;
+    return s.paper_size === filter;
+  });
+
   const lanBase = resolveLanBaseUrl(health);
 
   return (
     <div className="share-root">
-      <header className="share-header">
-        <div>
-          <h1>{health?.active_event.name ?? "AlphaBooth 独立分享台"}</h1>
-          <p className="muted-text">点击任意照片即可扫码保存原图、一键补打或登记离线邮件发送</p>
-        </div>
-        <div className="share-status-group">
-          <span className={`pill ${wsConnected ? "pill-ok" : "pill-warn"}`}>
-            {wsConnected ? "实时相册同步中" : "正在重连局域网..."}
-          </span>
-          <span className="pill">共 {sessions.length} 组照片</span>
-        </div>
-      </header>
+      <div className="share-container">
+        <header className="share-header">
+          <div className="share-header-left">
+            共 {sessions.length} 组典藏相片
+          </div>
 
-      {sessions.length === 0 ? (
-        <div className="empty-gallery">
-          <h2>等待宾客拍摄第一组照片...</h2>
-          <p className="muted-text">主拍摄台完成拍摄后，成片将通过局域网秒级同步至此相册墙</p>
-        </div>
-      ) : (
-        <main className="gallery-grid">
-          {sessions.map((item) => (
+          <div className="share-header-center">
+            <h1>{health?.active_event.name ?? "Wedding Gala Gallery"}</h1>
+            <div className="share-header-sub">ALPHABOOTH &nbsp;•&nbsp; GUEST SHARING ATELIER</div>
+          </div>
+
+          <div className="share-status-group">
+            <span className={`pill ${wsConnected ? "pill-ok" : "pill-warn"}`}>
+              <span className={`status-dot ${wsConnected ? "status-dot-ok" : "status-dot-off"}`} />
+              {wsConnected ? "实时相册同步中" : "正在重连局域网..."}
+            </span>
+          </div>
+        </header>
+
+        <div className="share-filter-bar">
+          <div className="filter-tabs">
             <button
-              key={item.id}
               type="button"
-              className="gallery-card"
-              onClick={() => openSession(item)}
+              className={`filter-tab ${filter === "all" ? "filter-tab-active" : ""}`}
+              onClick={() => setFilter("all")}
             >
-              {item.thumb_url && (
-                <img
-                  src={item.thumb_url}
-                  alt={item.id}
-                  loading="lazy"
-                  className="gallery-thumb"
-                />
-              )}
-              <div className="gallery-card-meta">
-                <span>{item.template_name || item.template_id}</span>
-                <span>{new Date(item.created_at).toLocaleTimeString()}</span>
-              </div>
+              全部成片 ({sessions.length})
             </button>
-          ))}
-        </main>
-      )}
+            <button
+              type="button"
+              className={`filter-tab ${filter === "4x6" ? "filter-tab-active" : ""}`}
+              onClick={() => setFilter("4x6")}
+            >
+              4×6 经典相片
+            </button>
+            <button
+              type="button"
+              className={`filter-tab ${filter === "2x6_cut" ? "filter-tab-active" : ""}`}
+              onClick={() => setFilter("2x6_cut")}
+            >
+              2×6 四连拍纸条
+            </button>
+          </div>
+          <div className="small-note">点击任意相片即可扫码下载、一键补打或离线邮寄</div>
+        </div>
+
+        {filteredSessions.length === 0 ? (
+          <div className="empty-gallery">
+            <h2>等待宾客拍摄第一组典藏相片</h2>
+            <p className="muted-text">
+              主拍摄台完成拍摄后，300 DPI 成片将通过局域网秒级同步至此画廊
+            </p>
+          </div>
+        ) : (
+          <main className="gallery-grid">
+            {filteredSessions.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="gallery-card"
+                onClick={() => openSession(item)}
+              >
+                <div className="gallery-print-frame">
+                  {item.thumb_url && (
+                    <img
+                      src={item.thumb_url}
+                      alt={item.id}
+                      loading="lazy"
+                      className="gallery-thumb"
+                    />
+                  )}
+                </div>
+                <div className="gallery-card-meta">
+                  <span>{item.template_name || item.template_id}</span>
+                  <span>·</span>
+                  <span>{new Date(item.created_at).toLocaleTimeString()}</span>
+                </div>
+              </button>
+            ))}
+          </main>
+        )}
+      </div>
 
       {selected && (
         <div className="modal-backdrop" onClick={() => setSelected(null)}>
@@ -147,14 +194,16 @@ export function SharePage() {
                 </button>
               </div>
 
-              <QrCodeBox
-                value={`${lanBase}${selected.download_url}`}
-                size={164}
-                caption="宾客手机扫码下载 300 DPI 原图"
-              />
+              <div className="preview-qr-row">
+                <QrCodeBox value={`${lanBase}${selected.download_url}`} size={136} />
+                <div className="preview-qr-copy">
+                  <h4>扫码保存原图</h4>
+                  <p>局域网直连 300 DPI 高清相片</p>
+                </div>
+              </div>
 
               <div className="share-panel-box">
-                <h4>一键补打 (DNP DS-RX1HS)</h4>
+                <h4>一键补打 · DNP DS-RX1HS</h4>
                 <div className="reprint-row">
                   <div className="copy-controls">
                     <button

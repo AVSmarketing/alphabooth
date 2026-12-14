@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, connectEventSocket, resolveLanBaseUrl } from "../api/client";
+import { AtelierCrest, BotanicalDivider } from "../components/LuxuryOrnaments";
 import { QrCodeBox } from "../components/QrCodeBox";
 import type { HealthResponse, PrintJobItem, SessionItem } from "../types";
 
@@ -184,12 +185,19 @@ export function BoothPage() {
 
       {stage === "idle" && (
         <div className="booth-idle" onClick={() => void handleStartCapture()}>
-          <div className="booth-badge">100% 离线高速出片 · ALPHABOOTH</div>
-          <h1 className="booth-title">{health?.active_event.name ?? "AlphaBooth 现场拍照"}</h1>
-          <p className="booth-subtitle">
-            当前模板：{health?.active_template.name ?? "加载中..."}（
-            {health?.active_template.shot_count ?? 3} 连拍 · 300 DPI 热升华即拍即印）
-          </p>
+          <div className="booth-frame-outer" />
+          <div className="booth-frame-inner" />
+
+          <div className="booth-eyebrow">ALPHABOOTH &nbsp;•&nbsp; ATELIER EDITION</div>
+
+          <h1 className="booth-title">{health?.active_event.name ?? "Wedding Gala & Celebration"}</h1>
+
+          <BotanicalDivider />
+
+          <div className="booth-template-pill">
+            {health?.active_template.name ?? "4×6 时尚三宫格"} &nbsp;•&nbsp;{" "}
+            {health?.active_template.shot_count ?? 3} 连拍 &nbsp;•&nbsp; 300 DPI
+          </div>
 
           <button type="button" className="btn-primary btn-giant">
             点击屏幕开始拍摄
@@ -197,11 +205,23 @@ export function BoothPage() {
 
           {errorMsg && <div className="alert-error">{errorMsg}</div>}
 
-          <div className="booth-footer-hint">
-            相机：{health?.camera.connected ? "已就绪" : "未连接"} · 打印机：
-            {health?.printer.connected
-              ? `已就绪 (余纸 ${health.printer.media_remaining ?? "--"})`
-              : "未连接"}
+          <div className="booth-footer-strip">
+            <span>
+              <span
+                className={`status-dot ${health?.camera.connected ? "status-dot-ok" : "status-dot-off"}`}
+              />
+              相机 {health?.camera.connected ? "已就绪" : "未连接"}
+            </span>
+            <span>|</span>
+            <span>
+              <span
+                className={`status-dot ${health?.printer.connected ? "status-dot-ok" : "status-dot-off"}`}
+              />
+              DNP 打印机{" "}
+              {health?.printer.connected
+                ? `已就绪 · 余纸 ${health.printer.media_remaining ?? "--"}`
+                : "未连接"}
+            </span>
           </div>
         </div>
       )}
@@ -212,7 +232,7 @@ export function BoothPage() {
             <span>
               第 {shotProgress.current} / {shotProgress.total} 张
             </span>
-            <span>请看镜头，保持微笑</span>
+            <span>请看镜头 · 展露最美笑容</span>
           </div>
 
           <div className="liveview-frame-wrap">
@@ -229,8 +249,8 @@ export function BoothPage() {
       {stage === "compositing" && (
         <div className="booth-center-status">
           <div className="spinner" />
-          <h2>正在合成 300 DPI 高清成片...</h2>
-          <p>请稍候片刻</p>
+          <h2>正在精修合成 300 DPI 礼堂典藏相片...</h2>
+          <p className="muted-text">请稍候片刻</p>
         </div>
       )}
 
@@ -247,11 +267,13 @@ export function BoothPage() {
           </div>
 
           <div className="preview-right">
-            <h2>拍摄完成！</h2>
-            <p className="muted-text">选择打印份数，或直接使用手机扫码下载高清原图</p>
+            <div className="preview-heading-block">
+              <AtelierCrest label="A&B" />
+              <h2>拍摄完成</h2>
+              <div className="preview-sub-eyebrow">PREVIEW &amp; PRINT STATION</div>
+            </div>
 
             <div className="copy-selector">
-              <span>打印份数</span>
               <div className="copy-controls">
                 <button
                   type="button"
@@ -275,6 +297,7 @@ export function BoothPage() {
                   +
                 </button>
               </div>
+              <div className="small-note">宾客专属热升华纪念相片</div>
             </div>
 
             <button
@@ -283,26 +306,27 @@ export function BoothPage() {
               disabled={printingBusy}
               onClick={() => void handlePrint()}
             >
-              {printingBusy ? "提交中..." : `立即打印 (${copies} 份)`}
+              {printingBusy ? "提交打印中..." : `立即打印 (${copies} 份)`}
             </button>
 
             {printJob && (
               <div className={`print-status-pill status-${printJob.status}`}>
-                打印状态：
-                {printJob.status === "queued" && "排队等待打印..."}
-                {printJob.status === "printing" && "DNP 热升华正在出片..."}
-                {printJob.status === "completed" && "打印完成，请在出纸口取片！"}
-                {printJob.status === "failed" && `打印异常：${printJob.error_message ?? "请联系工作人员"}`}
+                {printJob.status === "queued" && "已加入队列，等待打印..."}
+                {printJob.status === "printing" && "DNP 热升华正在极速出片..."}
+                {printJob.status === "completed" && "打印完成，请在出纸口领取您的典藏相片"}
+                {printJob.status === "failed" &&
+                  `打印异常：${printJob.error_message ?? "请联系现场工作人员"}`}
                 {printJob.status === "cancelled" && "打印任务已取消"}
               </div>
             )}
 
-            <div className="preview-qr-section">
-              <QrCodeBox
-                value={downloadQrUrl}
-                size={168}
-                caption="手机扫码直连局域网下载原图"
-              />
+            <div className="preview-qr-row">
+              <QrCodeBox value={downloadQrUrl} size={126} />
+              <div className="preview-qr-copy">
+                <h4>扫码保存原图</h4>
+                <p>局域网直连 · 300 DPI 高清原片</p>
+                <p style={{ marginTop: 4 }}>零流量秒级保存至手机相册</p>
+              </div>
             </div>
 
             {errorMsg && <div className="alert-error">{errorMsg}</div>}
@@ -310,6 +334,10 @@ export function BoothPage() {
             <button type="button" className="btn-secondary btn-large" onClick={resetToIdle}>
               完成并返回首页 ({autoResetSec}s)
             </button>
+
+            <div className="preview-archival-note">
+              ATELIER EDITORIAL PRINT · 300 DPI ARCHIVAL PAPER
+            </div>
           </div>
         </div>
       )}
@@ -317,6 +345,7 @@ export function BoothPage() {
       {pinModalOpen && (
         <div className="modal-backdrop" onClick={() => setPinModalOpen(false)}>
           <div className="modal-card modal-pin" onClick={(e) => e.stopPropagation()}>
+            <AtelierCrest label="PIN" />
             <h3>操作员后台验证</h3>
             <p className="muted-text">请输入管理员 PIN 码（默认 1234）</p>
             <form onSubmit={(e) => void handlePinSubmit(e)}>
@@ -326,7 +355,7 @@ export function BoothPage() {
                 className="text-input pin-input"
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
-                placeholder="输入 PIN"
+                placeholder="••••"
                 autoFocus
               />
               {pinError && <div className="alert-error">{pinError}</div>}
