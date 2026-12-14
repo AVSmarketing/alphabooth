@@ -22,6 +22,32 @@ export interface TemplateItem {
   created_at: string;
 }
 
+export interface FrameCollectionItem {
+  id: string;
+  label: string;
+}
+
+export interface FrameStyleItem {
+  id: string;
+  name: string;
+  name_en: string;
+  collection: string;
+  collection_label: string;
+  bg_color: string;
+  accent_color: string;
+  text_color: string;
+  muted_color: string;
+  ornament_style: string;
+  bw_photos: boolean;
+  tagline: string;
+}
+
+export interface FrameStylesResponse {
+  total: number;
+  collections: FrameCollectionItem[];
+  styles: FrameStyleItem[];
+}
+
 export interface EventItem {
   id: string;
   name: string;
@@ -31,6 +57,7 @@ export interface EventItem {
   album_dir: string | null;
   effective_album_dir?: string;
   active_template_id: string;
+  frame_style_id: string;
   is_active: boolean;
   countdown_seconds: number;
   max_copies: number;

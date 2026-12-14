@@ -1,5 +1,6 @@
 import type {
   EventItem,
+  FrameStylesResponse,
   HealthResponse,
   PathCheckResponse,
   PrintJobItem,
@@ -45,6 +46,27 @@ export const api = {
       method: "POST",
     }),
   listTemplates: () => requestJson<TemplateItem[]>("/api/templates"),
+  listFrameStyles: () => requestJson<FrameStylesResponse>("/api/frame-styles"),
+  getFramePreviewUrl: (params: {
+    frame_style_id: string;
+    template_id: string;
+    name: string;
+    date: string;
+    monogram: string;
+    event_id?: string | null;
+    bust?: number;
+  }) => {
+    const qs = new URLSearchParams({
+      frame_style_id: params.frame_style_id,
+      template_id: params.template_id,
+      name: params.name || "Julian & Eleanor",
+      date: params.date || "2026-12-20",
+      monogram: params.monogram || "J&E",
+    });
+    if (params.event_id) qs.set("event_id", params.event_id);
+    if (params.bust) qs.set("t", String(params.bust));
+    return `/api/frames/preview?${qs.toString()}`;
+  },
   listEvents: () => requestJson<EventItem[]>("/api/events"),
   createEvent: (payload: {
     name: string;
@@ -52,6 +74,7 @@ export const api = {
     monogram?: string;
     album_dir?: string | null;
     active_template_id: string;
+    frame_style_id?: string;
     countdown_seconds: number;
     max_copies: number;
     auto_print_copies?: number;
@@ -70,6 +93,7 @@ export const api = {
       monogram: string;
       album_dir: string | null;
       active_template_id: string;
+      frame_style_id: string;
       countdown_seconds: number;
       max_copies: number;
       auto_print_copies: number;

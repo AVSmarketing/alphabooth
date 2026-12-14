@@ -18,7 +18,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from starlette.background import BackgroundTask
@@ -42,7 +42,8 @@ from app.models import (
     SessionStartRequest,
     ShareCreateRequest,
 )
-from app.services.compositor import compose_session_images
+from app.services.compositor import compose_session_images, render_frame_preview_bytes
+from app.services.frame_styles import FRAME_COLLECTIONS, LUXURY_FRAME_STYLES, get_frame_style
 from app.services.print_worker import PrintQueueWorker
 from app.services.share_worker import EmailSenderFn, ShareQueueWorker
 from app.services.ws_hub import WebSocketHub
@@ -318,6 +319,9 @@ def create_app(
             test_dir,
             str(active_event["name"]),
             None,
+            str(active_event.get("frame_style_id") or "vogue_obsidian_gold"),
+            str(active_event.get("event_date") or ""),
+            str(active_event.get("monogram") or "A&B"),
         )
         profile = str(active_tpl["paper_size"])
         await asyncio.to_thread(prt.print_image, comp_path, profile, 1)
@@ -328,13 +332,60 @@ def create_app(
         }
 
     # ------------------------------------------------------------------
-    # Templates & Events
+    # Templates, 36 Luxury Frame Styles & Events
     # ------------------------------------------------------------------
     @app.get("/api/templates")
     def list_templates() -> list[dict[str, Any]]:
         with db.connect() as conn:
             rows = conn.execute("SELECT * FROM templates ORDER BY shot_count ASC, id ASC").fetchall()
         return [_serialize_template(r) for r in rows]
+
+    @app.get("/api/frame-styles")
+    def list_frame_styles() -> dict[str, Any]:
+        return {
+            "total": len(LUXURY_FRAME_STYLES),
+            "collections": FRAME_COLLECTIONS,
+            "styles": [s.to_dict() for s in LUXURY_FRAME_STYLES],
+        }
+
+    @app.get("/api/frames/preview")
+    async def preview_luxury_frame(
+        frame_style_id: str = Query(default="vogue_obsidian_gold"),
+        template_id: str = Query(default="4x6_single"),
+        name: str = Query(default="Julian & Eleanor"),
+        date: str = Query(default="2026-12-20"),
+        monogram: str = Query(default="J&E"),
+        event_id: str | None = Query(default=None),
+    ) -> Response:
+        with db.connect() as conn:
+            tpl_row = conn.execute(
+                "SELECT * FROM templates WHERE id = ?", (template_id,)
+            ).fetchone()
+            if tpl_row is None:
+                raise HTTPException(status_code=404, detail="Template not found")
+            overlay_path: Path | None = None
+            if event_id:
+                ev_row = conn.execute(
+                    "SELECT overlay_path FROM events WHERE id = ?", (event_id,)
+                ).fetchone()
+                if ev_row and ev_row["overlay_path"]:
+                    overlay_path = Path(str(ev_row["overlay_path"]))
+
+        jpeg_bytes = await asyncio.to_thread(
+            render_frame_preview_bytes,
+            dict(tpl_row),
+            frame_style_id,
+            name,
+            date,
+            monogram,
+            overlay_path,
+            560,
+        )
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/api/events")
     def list_events() -> list[dict[str, Any]]:
@@ -359,6 +410,7 @@ def create_app(
         album_dir_clean = payload.album_dir.strip() if payload.album_dir else None
         if album_dir_clean == "":
             album_dir_clean = None
+        valid_frame_style = get_frame_style(payload.frame_style_id).id
 
         with db.connect() as conn:
             tpl = conn.execute(
@@ -372,9 +424,9 @@ def create_app(
                 """
                 INSERT INTO events (
                     id, name, slug, event_date, monogram, album_dir,
-                    active_template_id, is_active, countdown_seconds,
+                    active_template_id, frame_style_id, is_active, countdown_seconds,
                     max_copies, auto_print_copies, auto_reset_seconds, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -384,6 +436,7 @@ def create_app(
                     monogram,
                     album_dir_clean,
                     payload.active_template_id,
+                    valid_frame_style,
                     1 if payload.activate else 0,
                     payload.countdown_seconds,
                     payload.max_copies,
@@ -433,6 +486,12 @@ def create_app(
                 if tpl is None:
                     raise HTTPException(status_code=400, detail="Unknown template_id")
 
+            new_frame_style = (
+                get_frame_style(payload.frame_style_id).id
+                if payload.frame_style_id is not None
+                else existing["frame_style_id"]
+            )
+
             new_countdown = (
                 payload.countdown_seconds
                 if payload.countdown_seconds is not None
@@ -456,8 +515,8 @@ def create_app(
                 """
                 UPDATE events
                 SET name = ?, event_date = ?, monogram = ?, album_dir = ?,
-                    active_template_id = ?, countdown_seconds = ?, max_copies = ?,
-                    auto_print_copies = ?, auto_reset_seconds = ?
+                    active_template_id = ?, frame_style_id = ?, countdown_seconds = ?,
+                    max_copies = ?, auto_print_copies = ?, auto_reset_seconds = ?
                 WHERE id = ?
                 """,
                 (
@@ -466,6 +525,7 @@ def create_app(
                     new_monogram,
                     new_album_dir,
                     new_tpl,
+                    new_frame_style,
                     new_countdown,
                     new_max_copies,
                     new_auto_print,
@@ -786,6 +846,9 @@ def create_app(
                 session_dir,
                 str(evt_row["name"]) if evt_row else "ALPHABOOTH",
                 overlay_path,
+                str(evt_row["frame_style_id"]) if evt_row else "vogue_obsidian_gold",
+                str(evt_row["event_date"]) if evt_row else "",
+                str(evt_row["monogram"]) if evt_row else "A&B",
             )
         except Exception as exc:
             with db.connect() as conn:

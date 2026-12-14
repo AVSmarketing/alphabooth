@@ -3,7 +3,14 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, resolveLanBaseUrl } from "../api/client";
 import { BotanicalDivider } from "../components/LuxuryOrnaments";
 import { QrCodeBox } from "../components/QrCodeBox";
-import type { EventItem, HealthResponse, PathCheckResponse, TemplateItem } from "../types";
+import type {
+  EventItem,
+  FrameCollectionItem,
+  FrameStyleItem,
+  HealthResponse,
+  PathCheckResponse,
+  TemplateItem,
+} from "../types";
 
 type WizardStep = 1 | 2 | 3 | 4;
 
@@ -27,6 +34,9 @@ export function SetupWizardPage() {
   const [step, setStep] = useState<WizardStep>(1);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
+  const [collections, setCollections] = useState<FrameCollectionItem[]>([]);
+  const [frameStyles, setFrameStyles] = useState<FrameStyleItem[]>([]);
+  const [activeCollection, setActiveCollection] = useState<string>("all");
   const [savedEventId, setSavedEventId] = useState<string | null>(routeEventId ?? null);
 
   // Form state
@@ -35,13 +45,17 @@ export function SetupWizardPage() {
   const [monogram, setMonogram] = useState("J&E");
   const [albumDir, setAlbumDir] = useState("");
   const [albumDirTouched, setAlbumDirTouched] = useState(false);
-  const [templateId, setTemplateId] = useState("2x6_strip4");
+  const [templateId, setTemplateId] = useState("4x6_portrait");
+  const [frameStyleId, setFrameStyleId] = useState("vogue_obsidian_gold");
   const [countdownSec, setCountdownSec] = useState(3);
   const [maxCopies, setMaxCopies] = useState(4);
   const [autoPrintCopies, setAutoPrintCopies] = useState(0);
   const [autoResetSec, setAutoResetSec] = useState(30);
   const [overlayUrl, setOverlayUrl] = useState<string | null>(null);
   const [overlayBust, setOverlayBust] = useState(0);
+
+  // Debounced preview URL so typing doesn't spam Pillow renders
+  const [previewUrl, setPreviewUrl] = useState<string>("");
 
   // Live path check & pre-flight check state
   const [pathCheck, setPathCheck] = useState<PathCheckResponse | null>(null);
@@ -55,13 +69,16 @@ export function SetupWizardPage() {
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const [h, tpls, evts] = await Promise.all([
+      const [h, tpls, stylesRes, evts] = await Promise.all([
         api.getHealth(),
         api.listTemplates(),
+        api.listFrameStyles(),
         api.listEvents(),
       ]);
       setHealth(h);
       setTemplates(tpls);
+      setCollections(stylesRes.collections);
+      setFrameStyles(stylesRes.styles);
 
       if (routeEventId) {
         const found = evts.find((e) => e.id === routeEventId);
@@ -73,6 +90,7 @@ export function SetupWizardPage() {
           setAlbumDir(found.album_dir || found.effective_album_dir || "");
           setAlbumDirTouched(true);
           setTemplateId(found.active_template_id);
+          setFrameStyleId(found.frame_style_id || "vogue_obsidian_gold");
           setCountdownSec(found.countdown_seconds);
           setMaxCopies(found.max_copies);
           setAutoPrintCopies(found.auto_print_copies);
@@ -119,6 +137,24 @@ export function SetupWizardPage() {
     return () => window.clearTimeout(timer);
   }, [albumDir]);
 
+  // Debounced real 300 DPI Pillow frame preview URL
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPreviewUrl(
+        api.getFramePreviewUrl({
+          frame_style_id: frameStyleId,
+          template_id: templateId,
+          name: eventName,
+          date: eventDate,
+          monogram,
+          event_id: overlayUrl ? savedEventId : null,
+          bust: overlayBust,
+        }),
+      );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [frameStyleId, templateId, eventName, eventDate, monogram, overlayUrl, savedEventId, overlayBust]);
+
   const persistEvent = async (activateNow: boolean): Promise<EventItem | null> => {
     if (!eventName.trim()) {
       setToast("请先填写活动名称");
@@ -135,6 +171,7 @@ export function SetupWizardPage() {
           monogram: monogram.trim() || "A&B",
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
+          frame_style_id: frameStyleId,
           countdown_seconds: countdownSec,
           max_copies: maxCopies,
           auto_print_copies: autoPrintCopies,
@@ -150,6 +187,7 @@ export function SetupWizardPage() {
           monogram: monogram.trim() || "A&B",
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
+          frame_style_id: frameStyleId,
           countdown_seconds: countdownSec,
           max_copies: maxCopies,
           auto_print_copies: autoPrintCopies,
@@ -193,7 +231,7 @@ export function SetupWizardPage() {
       const updated = await api.uploadEventOverlay(targetId, file);
       setOverlayUrl(updated.overlay_url);
       setOverlayBust(Date.now());
-      setToast("自定义 PNG 透明相框已上传并叠加到右侧预览！");
+      setToast("自定义 PNG 透明相框已上传并叠加到右侧实时预览！");
     } catch (err) {
       setToast(err instanceof Error ? err.message : "上传 PNG 失败");
     } finally {
@@ -206,7 +244,8 @@ export function SetupWizardPage() {
     try {
       await api.deleteEventOverlay(savedEventId);
       setOverlayUrl(null);
-      setToast("已移除自定义 PNG 相框");
+      setOverlayBust(Date.now());
+      setToast("已移除自定义 PNG，恢复所选奢华内置相框");
     } catch (err) {
       setToast(err instanceof Error ? err.message : "移除失败");
     }
@@ -249,6 +288,11 @@ export function SetupWizardPage() {
   };
 
   const selectedTemplate = templates.find((t) => t.id === templateId) ?? templates[0] ?? null;
+  const selectedStyle = frameStyles.find((s) => s.id === frameStyleId) ?? frameStyles[0] ?? null;
+  const visibleStyles =
+    activeCollection === "all"
+      ? frameStyles
+      : frameStyles.filter((s) => s.collection === activeCollection);
   const shareQrUrl = `${resolveLanBaseUrl(health)}/share`;
 
   return (
@@ -264,8 +308,8 @@ export function SetupWizardPage() {
         <nav className="wizard-steps" aria-label="Setup Steps">
           {(
             [
-              { id: 1, num: "01", label: "活动与相册" },
-              { id: 2, num: "02", label: "打印与相框" },
+              { id: 1, num: "01", label: "活动与尺寸" },
+              { id: 2, num: "02", label: `36款奢华相框` },
               { id: 3, num: "03", label: "拍摄策略" },
               { id: 4, num: "04", label: "联机自检" },
             ] as const
@@ -292,15 +336,15 @@ export function SetupWizardPage() {
           {step === 1 && (
             <div className="wizard-step-content">
               <h1 className="wizard-heading">
-                {routeEventId ? "编辑活动档案与存储" : "创建新活动（Event & Album）"}
+                {routeEventId ? "编辑活动档案与打印尺寸" : "创建新活动（Event & Size）"}
               </h1>
               <p className="muted-text">
-                设置活动主标题、日期、专属徽章缩写以及独立 Album 照片落盘目录，系统自动隔离每场活动原图与成片。
+                设置新人姓名/活动标题、日期、徽章缩写、Album 独立存储目录以及 5 种 300 DPI 打印规格。
               </p>
 
               <div className="form-field">
                 <label className="form-label" htmlFor="evt-name">
-                  活动名称（Event Name）
+                  新人姓名 / 活动名称（实时印在相框上）
                 </label>
                 <input
                   id="evt-name"
@@ -315,7 +359,7 @@ export function SetupWizardPage() {
               <div className="form-row-2">
                 <div className="form-field">
                   <label className="form-label" htmlFor="evt-date">
-                    活动日期（Event Date）
+                    活动日期（实时印在相框上）
                   </label>
                   <input
                     id="evt-date"
@@ -385,7 +429,9 @@ export function SetupWizardPage() {
               </div>
 
               <div className="form-field">
-                <label className="form-label">打印格式与排版（Print Format &amp; Layout）</label>
+                <label className="form-label">
+                  打印尺寸与排版（全 5 种 300 DPI 规格，均适配全部 36 款奢华相框）
+                </label>
                 <div className="format-cards-grid">
                   {templates.map((tpl) => {
                     const active = tpl.id === templateId;
@@ -402,6 +448,11 @@ export function SetupWizardPage() {
                               <span />
                             </div>
                           )}
+                          {tpl.layout_type === "4x6_portrait" && (
+                            <div className="schem-4x6-portrait">
+                              <span />
+                            </div>
+                          )}
                           {tpl.layout_type === "4x6_grid3" && (
                             <div className="schem-4x6-grid3">
                               <span className="schem-hero" />
@@ -409,6 +460,14 @@ export function SetupWizardPage() {
                                 <span />
                                 <span />
                               </div>
+                            </div>
+                          )}
+                          {tpl.layout_type === "4x6_grid4" && (
+                            <div className="schem-4x6-grid4">
+                              <span />
+                              <span />
+                              <span />
+                              <span />
                             </div>
                           )}
                           {tpl.layout_type === "2x6_strip4" && (
@@ -430,7 +489,7 @@ export function SetupWizardPage() {
                         </div>
                         <div className="format-card-title">{tpl.name}</div>
                         <div className="small-note">
-                          {tpl.shot_count} 连拍 · DNP {tpl.paper_size}
+                          {tpl.shot_count} 连拍 · {tpl.paper_size}
                         </div>
                       </button>
                     );
@@ -442,23 +501,77 @@ export function SetupWizardPage() {
 
           {step === 2 && (
             <div className="wizard-step-content">
-              <h1 className="wizard-heading">打印相框与视觉装裱（Print &amp; Frame）</h1>
+              <h1 className="wizard-heading">
+                奢华婚礼相框画廊（{frameStyles.length} 款高定预设）
+              </h1>
               <p className="muted-text">
-                上传设计师制作的 300 DPI 透明 PNG 婚礼/品牌相框（Overlay），右侧将实时预览叠加效果。
+                全部 36 款高定相框均支持自动排版新人姓名、日期与徽章，并无缝适配 4×6 / 2×6 全尺寸；点击任意款右侧实时渲染 300 DPI 样张。
               </p>
 
+              {/* 6 Luxury Collection Filter Tabs */}
+              <div className="frame-collection-tabs">
+                <button
+                  type="button"
+                  className={`frame-col-tab ${activeCollection === "all" ? "frame-col-tab-active" : ""}`}
+                  onClick={() => setActiveCollection("all")}
+                >
+                  全部 ({frameStyles.length})
+                </button>
+                {collections.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    className={`frame-col-tab ${activeCollection === col.id ? "frame-col-tab-active" : ""}`}
+                    onClick={() => setActiveCollection(col.id)}
+                  >
+                    {col.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* 36 Luxury Style Cards */}
+              <div className="frame-style-grid">
+                {visibleStyles.map((st) => {
+                  const active = st.id === frameStyleId;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`frame-style-card ${active ? "frame-style-card-active" : ""}`}
+                      onClick={() => setFrameStyleId(st.id)}
+                    >
+                      <div
+                        className="frame-swatch"
+                        style={{
+                          backgroundColor: st.bg_color,
+                          borderColor: st.accent_color,
+                          color: st.accent_color,
+                        }}
+                      >
+                        {st.bw_photos ? "B&W" : monogram.slice(0, 3) || "A&B"}
+                      </div>
+                      <div className="frame-style-info">
+                        <div className="frame-style-name">{st.name}</div>
+                        <div className="frame-style-tag">{st.tagline || st.name_en}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Optional Custom PNG Overlay Override */}
               <div className="v1-box">
                 <div className="v1-box-header">
                   <div>
-                    <strong>自定义 PNG 透明前景相框</strong>
+                    <strong>高级选项：上传客户自备 PNG 透明相框（覆盖内置样式）</strong>
                     <div className="small-note">
-                      当前规格建议分辨率：{selectedTemplate?.canvas_width ?? 1800} ×{" "}
+                      当前尺寸：{selectedTemplate?.canvas_width ?? 1800} ×{" "}
                       {selectedTemplate?.canvas_height ?? 1200} px（300 DPI PNG 透明底）
                     </div>
                   </div>
                   <div className="row-actions">
-                    <label className="btn-primary btn-sm file-input-btn">
-                      {uploadingOverlay ? "上传中..." : "选择 PNG 相框"}
+                    <label className="btn-secondary btn-sm file-input-btn">
+                      {uploadingOverlay ? "上传中..." : "上传 PNG 覆盖"}
                       <input
                         type="file"
                         accept="image/png"
@@ -473,25 +586,11 @@ export function SetupWizardPage() {
                         className="btn-secondary btn-sm"
                         onClick={() => void handleDeleteOverlay()}
                       >
-                        移除相框
+                        恢复内置相框
                       </button>
                     )}
                   </div>
                 </div>
-
-                {overlayUrl ? (
-                  <div className="overlay-preview-wrap">
-                    <img
-                      src={`${overlayUrl}?t=${overlayBust}`}
-                      alt="Event Overlay"
-                      className="overlay-preview-img"
-                    />
-                  </div>
-                ) : (
-                  <div className="small-note">
-                    尚未上传自定义相框。若不上传，系统将自动使用奢华婚礼极简留白与活动页脚。
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -644,7 +743,25 @@ export function SetupWizardPage() {
         {/* RIGHT 40%: Real-Time WYSIWYG Live Preview Panel */}
         <aside className="wizard-preview-pane">
           <div className="preview-pane-title">
-            LIVE PREVIEW &nbsp;•&nbsp; 待机屏与 300 DPI 打印排版实时预览
+            LIVE 300 DPI ENGINE PREVIEW &nbsp;•&nbsp; 所见即所得实时渲染
+          </div>
+
+          {/* Real Pillow-Rendered 300 DPI Frame Preview */}
+          <div className="mini-print-stage">
+            {previewUrl ? (
+              <img
+                src={previewUrl}
+                alt="Live 300 DPI Luxury Frame Preview"
+                className="real-frame-preview-img"
+              />
+            ) : (
+              <div className="muted-text">正在渲染相框预览...</div>
+            )}
+          </div>
+          <div className="small-note" style={{ textAlign: "center" }}>
+            <strong>{selectedStyle?.name ?? "黑金时尚封面"}</strong> ·{" "}
+            {selectedTemplate?.name}（{selectedTemplate?.canvas_width}×
+            {selectedTemplate?.canvas_height} @ 300 DPI）
           </div>
 
           {/* Mini 16:9 Booth Idle Preview */}
@@ -660,59 +777,6 @@ export function SetupWizardPage() {
           </div>
           <div className="small-note" style={{ textAlign: "center" }}>
             触屏待机首页预览（16:9 Kiosk）
-          </div>
-
-          {/* Mini 300 DPI Print Layout Preview */}
-          <div className="mini-print-stage">
-            <div
-              className={`mini-print-paper ${templateId === "2x6_strip4" ? "paper-portrait" : "paper-landscape"}`}
-            >
-              {templateId === "4x6_single" && <div className="mp-slot-single" />}
-              {templateId === "4x6_grid3" && (
-                <div className="mp-grid3">
-                  <div className="mp-slot" />
-                  <div className="mp-grid3-col">
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                  </div>
-                </div>
-              )}
-              {templateId === "2x6_strip4" && (
-                <div className="mp-strip-dual">
-                  <div className="mp-strip-col">
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-strip-foot">{monogram || "A&B"}</div>
-                  </div>
-                  <div className="mp-strip-col">
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-slot" />
-                    <div className="mp-strip-foot">{monogram || "A&B"}</div>
-                  </div>
-                </div>
-              )}
-              {overlayUrl && (
-                <img
-                  src={`${overlayUrl}?t=${overlayBust}`}
-                  alt="Overlay Preview"
-                  className="mini-print-overlay"
-                />
-              )}
-              {!overlayUrl && templateId !== "2x6_strip4" && (
-                <div className="mp-footer">
-                  <span>{eventName.slice(0, 26)}</span>
-                  <span>{eventDate}</span>
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="small-note" style={{ textAlign: "center" }}>
-            {selectedTemplate?.name} · {selectedTemplate?.canvas_width}×
-            {selectedTemplate?.canvas_height} @ 300 DPI
           </div>
         </aside>
       </main>

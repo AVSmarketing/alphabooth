@@ -13,7 +13,7 @@ from app.utils import utc_now_iso
 BUILTIN_TEMPLATES: list[dict[str, Any]] = [
     {
         "id": "4x6_single",
-        "name": "4×6 经典单张",
+        "name": "4×6 横版单张",
         "layout_type": "4x6_single",
         "paper_size": "4x6",
         "shot_count": 1,
@@ -21,10 +21,25 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "canvas_height": 1200,
         "dpi": 300,
         "slots": [
-            {"x": 60, "y": 60, "w": 1680, "h": 990, "shot_index": 0},
+            {"x": 90, "y": 90, "w": 1620, "h": 920, "shot_index": 0},
         ],
-        "accent_color": "#d4af37",
-        "footer_text": "ALPHABOOTH  •  LIVE MEMORIES",
+        "accent_color": "#d6b77b",
+        "footer_text": "ALPHABOOTH  •  ATELIER",
+    },
+    {
+        "id": "4x6_portrait",
+        "name": "4×6 竖版杂志封面",
+        "layout_type": "4x6_portrait",
+        "paper_size": "4x6",
+        "shot_count": 1,
+        "canvas_width": 1200,
+        "canvas_height": 1800,
+        "dpi": 300,
+        "slots": [
+            {"x": 90, "y": 170, "w": 1020, "h": 1350, "shot_index": 0},
+        ],
+        "accent_color": "#d6b77b",
+        "footer_text": "ALPHABOOTH  •  EDITORIAL",
     },
     {
         "id": "4x6_grid3",
@@ -36,12 +51,30 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "canvas_height": 1200,
         "dpi": 300,
         "slots": [
-            {"x": 60, "y": 60, "w": 960, "h": 990, "shot_index": 0},
-            {"x": 1050, "y": 60, "w": 690, "h": 480, "shot_index": 1},
-            {"x": 1050, "y": 570, "w": 690, "h": 480, "shot_index": 2},
+            {"x": 90, "y": 90, "w": 920, "h": 920, "shot_index": 0},
+            {"x": 1040, "y": 90, "w": 670, "h": 445, "shot_index": 1},
+            {"x": 1040, "y": 565, "w": 670, "h": 445, "shot_index": 2},
         ],
-        "accent_color": "#c9a227",
-        "footer_text": "ALPHABOOTH  •  WEDDING & EVENT",
+        "accent_color": "#d6b77b",
+        "footer_text": "ALPHABOOTH  •  WEDDING",
+    },
+    {
+        "id": "4x6_grid4",
+        "name": "4×6 经典四宫格",
+        "layout_type": "4x6_grid4",
+        "paper_size": "4x6",
+        "shot_count": 4,
+        "canvas_width": 1800,
+        "canvas_height": 1200,
+        "dpi": 300,
+        "slots": [
+            {"x": 90, "y": 90, "w": 795, "h": 445, "shot_index": 0},
+            {"x": 915, "y": 90, "w": 795, "h": 445, "shot_index": 1},
+            {"x": 90, "y": 565, "w": 795, "h": 445, "shot_index": 2},
+            {"x": 915, "y": 565, "w": 795, "h": 445, "shot_index": 3},
+        ],
+        "accent_color": "#d6b77b",
+        "footer_text": "ALPHABOOTH  •  GALLERY",
     },
     {
         "id": "2x6_strip4",
@@ -54,17 +87,17 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "dpi": 300,
         "slots": [
             # Left 2x6 strip (0..600)
-            {"x": 40, "y": 40, "w": 520, "h": 350, "shot_index": 0},
-            {"x": 40, "y": 410, "w": 520, "h": 350, "shot_index": 1},
-            {"x": 40, "y": 780, "w": 520, "h": 350, "shot_index": 2},
-            {"x": 40, "y": 1150, "w": 520, "h": 350, "shot_index": 3},
+            {"x": 52, "y": 64, "w": 496, "h": 340, "shot_index": 0},
+            {"x": 52, "y": 424, "w": 496, "h": 340, "shot_index": 1},
+            {"x": 52, "y": 784, "w": 496, "h": 340, "shot_index": 2},
+            {"x": 52, "y": 1144, "w": 496, "h": 340, "shot_index": 3},
             # Right identical 2x6 strip (600..1200) for DNP auto 2-inch cut
-            {"x": 640, "y": 40, "w": 520, "h": 350, "shot_index": 0},
-            {"x": 640, "y": 410, "w": 520, "h": 350, "shot_index": 1},
-            {"x": 640, "y": 780, "w": 520, "h": 350, "shot_index": 2},
-            {"x": 640, "y": 1150, "w": 520, "h": 350, "shot_index": 3},
+            {"x": 652, "y": 64, "w": 496, "h": 340, "shot_index": 0},
+            {"x": 652, "y": 424, "w": 496, "h": 340, "shot_index": 1},
+            {"x": 652, "y": 784, "w": 496, "h": 340, "shot_index": 2},
+            {"x": 652, "y": 1144, "w": 496, "h": 340, "shot_index": 3},
         ],
-        "accent_color": "#e11d48",
+        "accent_color": "#d6b77b",
         "footer_text": "ALPHABOOTH",
     },
 ]
@@ -128,6 +161,7 @@ class Database:
                     monogram TEXT NOT NULL DEFAULT 'A&B',
                     album_dir TEXT,
                     active_template_id TEXT NOT NULL REFERENCES templates(id),
+                    frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold',
                     is_active INTEGER NOT NULL DEFAULT 0,
                     countdown_seconds INTEGER NOT NULL DEFAULT 3,
                     max_copies INTEGER NOT NULL DEFAULT 4,
@@ -191,6 +225,10 @@ class Database:
                 ("monogram", "ALTER TABLE events ADD COLUMN monogram TEXT NOT NULL DEFAULT 'A&B'"),
                 ("album_dir", "ALTER TABLE events ADD COLUMN album_dir TEXT"),
                 (
+                    "frame_style_id",
+                    "ALTER TABLE events ADD COLUMN frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold'",
+                ),
+                (
                     "auto_print_copies",
                     "ALTER TABLE events ADD COLUMN auto_print_copies INTEGER NOT NULL DEFAULT 0",
                 ),
@@ -238,9 +276,9 @@ class Database:
                     """
                     INSERT INTO events (
                         id, name, slug, event_date, monogram, album_dir,
-                        active_template_id, is_active, countdown_seconds,
+                        active_template_id, frame_style_id, is_active, countdown_seconds,
                         max_copies, auto_print_copies, auto_reset_seconds, created_at
-                    ) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, 3, 4, 0, 30, ?)
+                    ) VALUES (?, ?, ?, ?, ?, NULL, ?, 'vogue_obsidian_gold', 1, 3, 4, 0, 30, ?)
                     """,
                     (
                         "evt_default",

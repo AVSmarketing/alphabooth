@@ -56,7 +56,7 @@ def test_health_presets_and_low_disk_warning(tmp_path: Path) -> None:
 
         tpls = client.get("/api/templates").json()
         tpl_ids = {t["id"] for t in tpls}
-        assert tpl_ids == {"4x6_single", "4x6_grid3", "2x6_strip4"}
+        assert tpl_ids == {"4x6_single", "4x6_portrait", "4x6_grid3", "4x6_grid4", "2x6_strip4"}
 
         assert client.post("/api/admin/verify-pin", json={"pin": "1234"}).json() == {"valid": True}
         assert client.post("/api/admin/verify-pin", json={"pin": "9999"}).json() == {"valid": False}
@@ -387,3 +387,36 @@ def test_setup_wizard_custom_album_dir_auto_print_and_preflight(tmp_path: Path) 
         tp = client.post("/api/hardware/test-print")
         assert tp.status_code == 200 and tp.json()["ok"] is True
         assert mock_printer.get_status().media_remaining == 498
+
+
+def test_36_luxury_frame_styles_and_multi_size_preview(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        catalog = client.get("/api/frame-styles").json()
+        assert catalog["total"] == 36
+        assert len(catalog["styles"]) == 36
+        assert len(catalog["collections"]) == 6
+
+        # Render live preview across multiple luxury styles & sizes with Chinese/English name & date
+        combos = [
+            ("vogue_obsidian_gold", "4x6_portrait", "Julian & Eleanor", "2026-12-20", "J&E"),
+            ("deco_gatsby_noir", "2x6_strip4", "Jason & Amy 婚礼晚宴", "2026-12-25", "J&A"),
+            ("oriental_crimson_gold", "4x6_grid4", "林先生 & 陈小姐喜宴", "2026-12-31", "L&C"),
+            ("botanical_olive_ivory", "4x6_single", "Chloe & Alex", "2026-12-18", "C&A"),
+            ("film_leica_bw", "4x6_grid3", "KLCC Gala", "2026-12-14", "KL"),
+        ]
+        for style_id, tpl_id, name, date_str, mono in combos:
+            res = client.get(
+                "/api/frames/preview",
+                params={
+                    "frame_style_id": style_id,
+                    "template_id": tpl_id,
+                    "name": name,
+                    "date": date_str,
+                    "monogram": mono,
+                },
+            )
+            assert res.status_code == 200
+            assert res.headers["content-type"] == "image/jpeg"
+            with Image.open(io.BytesIO(res.content)) as img:
+                assert img.width > 100 and img.height > 100

@@ -21,6 +21,7 @@ class EventCreateRequest(BaseModel):
     monogram: str = Field(default="A&B", max_length=12)
     album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str = "4x6_grid3"
+    frame_style_id: str = "vogue_obsidian_gold"
     countdown_seconds: int = Field(default=3, ge=1, le=10)
     max_copies: int = Field(default=4, ge=1, le=10)
     auto_print_copies: int = Field(default=0, ge=0, le=4)
@@ -34,6 +35,7 @@ class EventUpdateRequest(BaseModel):
     monogram: str | None = Field(default=None, max_length=12)
     album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str | None = None
+    frame_style_id: str | None = None
     countdown_seconds: int | None = Field(default=None, ge=1, le=10)
     max_copies: int | None = Field(default=None, ge=1, le=10)
     auto_print_copies: int | None = Field(default=None, ge=0, le=4)
