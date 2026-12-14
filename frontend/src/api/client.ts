@@ -58,6 +58,23 @@ export const api = {
     }),
   activateEvent: (eventId: string) =>
     requestJson<EventItem>(`/api/events/${eventId}/activate`, { method: "POST" }),
+  uploadEventOverlay: async (eventId: string, file: File): Promise<EventItem> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/events/${eventId}/overlay`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as EventItem;
+  },
+  deleteEventOverlay: (eventId: string) =>
+    requestJson<EventItem>(`/api/events/${eventId}/overlay`, { method: "DELETE" }),
+  getEventExportUrl: (eventId: string, includeRaw: boolean) =>
+    `/api/events/${eventId}/export.zip?include_raw=${includeRaw ? "true" : "false"}`,
 
   startSession: (payload?: { event_id?: string; template_id?: string }) =>
     requestJson<SessionItem>("/api/sessions/start", {
@@ -92,6 +109,16 @@ export const api = {
       body: JSON.stringify({ session_id: sessionId, channel, recipient }),
     }),
   listShares: (limit = 50) => requestJson<ShareItem[]>(`/api/shares?limit=${limit}`),
+  flushShares: () =>
+    requestJson<{
+      smtp_configured: boolean;
+      processed: number;
+      sent: number;
+      failed: number;
+      message: string;
+    }>("/api/shares/flush", { method: "POST" }),
+  retryShare: (shareId: string) =>
+    requestJson<ShareItem>(`/api/shares/${shareId}/retry`, { method: "POST" }),
 };
 
 export function connectEventSocket(

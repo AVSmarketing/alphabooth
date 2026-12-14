@@ -212,3 +212,118 @@ def test_event_creation_update_and_activation(tmp_path: Path) -> None:
         reactivated = client.post("/api/events/evt_default/activate")
         assert reactivated.status_code == 200
         assert client.get("/api/health").json()["active_event"]["id"] == "evt_default"
+
+
+def test_png_overlay_upload_compositing_and_zip_export(tmp_path: Path) -> None:
+    import zipfile
+
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # Reject non-PNG file
+        bad_res = client.post(
+            "/api/events/evt_default/overlay",
+            files={"file": ("bad.txt", b"not-a-png", "text/plain")},
+        )
+        assert bad_res.status_code == 400
+
+        # Build a transparent 1800x1200 RGBA PNG with a solid crimson marker bar at top-left
+        ov = Image.new("RGBA", (1800, 1200), (0, 0, 0, 0))
+        for x in range(0, 40):
+            for y in range(0, 40):
+                ov.putpixel((x, y), (220, 20, 60, 255))
+        ov_buf = io.BytesIO()
+        ov.save(ov_buf, format="PNG")
+        ov.close()
+
+        up_res = client.post(
+            "/api/events/evt_default/overlay",
+            files={"file": ("wedding_frame.png", ov_buf.getvalue(), "image/png")},
+        )
+        assert up_res.status_code == 200
+        assert up_res.json()["overlay_url"] == "/api/events/evt_default/overlay"
+
+        get_ov = client.get("/api/events/evt_default/overlay")
+        assert get_ov.status_code == 200
+        assert get_ov.headers["content-type"] == "image/png"
+
+        # Capture a 4x6_single session and verify the crimson overlay pixel is composited onto 300 DPI output
+        sid = client.post("/api/sessions/start", json={"template_id": "4x6_single"}).json()["id"]
+        client.post(f"/api/sessions/{sid}/capture")
+        fin = client.post(f"/api/sessions/{sid}/finalize")
+        assert fin.status_code == 200
+
+        comp_bytes = client.get(f"/api/sessions/{sid}/image").content
+        with Image.open(io.BytesIO(comp_bytes)) as comp:
+            r, g, b = comp.getpixel((10, 10))
+            assert r > 180 and g < 60 and b < 90
+
+        # Add a guest share so shares.csv is populated
+        client.post(
+            "/api/shares",
+            json={"session_id": sid, "channel": "email", "recipient": "vip@example.com"},
+        )
+
+        # Export event ZIP archive with raw shots
+        zip_res = client.get("/api/events/evt_default/export.zip?include_raw=true")
+        assert zip_res.status_code == 200
+        assert zip_res.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(zip_res.content), "r") as zf:
+            names = zf.namelist()
+            assert any(n.startswith("composites/") and sid in n for n in names)
+            assert any(n.startswith(f"raw/{sid}/raw_01.jpg") for n in names)
+            assert "shares.csv" in names
+            csv_text = zf.read("shares.csv").decode("utf-8-sig")
+            assert "vip@example.com" in csv_text
+
+        # Delete overlay
+        del_res = client.delete("/api/events/evt_default/overlay")
+        assert del_res.status_code == 200
+        assert del_res.json()["overlay_url"] is None
+
+
+def test_share_queue_smtp_flush_and_retry(tmp_path: Path) -> None:
+    sent_records: list[tuple[str, str, str]] = []
+    state = {"should_fail": True}
+
+    def fake_email_sender(recipient: str, event_name: str, session_id: str, image_path: Path) -> None:
+        assert image_path.exists()
+        if state["should_fail"]:
+            state["should_fail"] = False
+            raise RuntimeError("Simulated temporary network outage")
+        sent_records.append((recipient, event_name, session_id))
+
+    app = create_app(
+        settings=_make_settings(tmp_path),
+        email_sender=fake_email_sender,
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/health").json()["smtp_configured"] is True
+
+        sid = client.post("/api/sessions/start", json={"template_id": "4x6_single"}).json()["id"]
+        client.post(f"/api/sessions/{sid}/capture")
+        client.post(f"/api/sessions/{sid}/finalize")
+
+        share = client.post(
+            "/api/shares",
+            json={"session_id": sid, "channel": "email", "recipient": "guest@example.com"},
+        ).json()
+        share_id = share["id"]
+
+        # Wait briefly or explicitly flush; first attempt fails due to simulated outage
+        client.post("/api/shares/flush")
+        shares = client.get("/api/shares").json()
+        target = next(s for s in shares if s["id"] == share_id)
+        assert target["status"] == "failed"
+        assert "outage" in (target["error_message"] or "")
+
+        # Retry -> flush -> succeeds
+        retry_res = client.post(f"/api/shares/{share_id}/retry")
+        assert retry_res.status_code == 200
+        flush_res = client.post("/api/shares/flush")
+        assert flush_res.status_code == 200
+
+        shares_after = client.get("/api/shares").json()
+        target_after = next(s for s in shares_after if s["id"] == share_id)
+        assert target_after["status"] == "sent"
+        assert len(sent_records) == 1
+        assert sent_records[0][0] == "guest@example.com"

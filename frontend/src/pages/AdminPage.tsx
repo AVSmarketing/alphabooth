@@ -18,9 +18,13 @@ export function AdminPage() {
   const [shares, setShares] = useState<ShareItem[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
 
-  // New event creation form
+  // Event creation & V1 commercial controls
   const [newEventName, setNewEventName] = useState("");
   const [newEventTpl, setNewEventTpl] = useState("4x6_grid3");
+  const [overlayUploading, setOverlayUploading] = useState(false);
+  const [overlayCacheBust, setOverlayCacheBust] = useState(0);
+  const [includeRawExport, setIncludeRawExport] = useState(true);
+  const [flushingShares, setFlushingShares] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const refreshAll = useCallback(async () => {
@@ -51,6 +55,14 @@ export function AdminPage() {
           const exists = prev.some((j) => j.id === updated.id);
           if (!exists) return [updated, ...prev];
           return prev.map((j) => (j.id === updated.id ? updated : j));
+        });
+        void api.getHealth().then(setHealth).catch(() => undefined);
+      } else if (msg.type === "share_updated") {
+        const updated = msg.payload as ShareItem;
+        setShares((prev) => {
+          const exists = prev.some((s) => s.id === updated.id);
+          if (!exists) return [updated, ...prev];
+          return prev.map((s) => (s.id === updated.id ? updated : s));
         });
         void api.getHealth().then(setHealth).catch(() => undefined);
       } else if (msg.type === "session_ready" || msg.type === "event_updated") {
@@ -100,6 +112,57 @@ export function AdminPage() {
     }
   };
 
+  const handleOverlayUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !health) return;
+    setOverlayUploading(true);
+    try {
+      await api.uploadEventOverlay(health.active_event.id, file);
+      setOverlayCacheBust(Date.now());
+      setStatusToast("自定义 PNG 透明相框已上传并生效！");
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "上传 PNG 相框失败");
+    } finally {
+      setOverlayUploading(false);
+    }
+  };
+
+  const handleDeleteOverlay = async () => {
+    if (!health) return;
+    try {
+      await api.deleteEventOverlay(health.active_event.id);
+      setStatusToast("已移除自定义相框，恢复默认模板样式");
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "移除相框失败");
+    }
+  };
+
+  const handleFlushShares = async () => {
+    setFlushingShares(true);
+    try {
+      const res = await api.flushShares();
+      setStatusToast(res.message);
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "补发分享队列失败");
+    } finally {
+      setFlushingShares(false);
+    }
+  };
+
+  const handleRetryShare = async (shareId: string) => {
+    try {
+      await api.retryShare(shareId);
+      setStatusToast(`分享任务 ${shareId} 已重新排队`);
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "重试分享失败");
+    }
+  };
+
   const handleRetryJob = async (jobId: string) => {
     try {
       await api.retryPrintJob(jobId);
@@ -119,6 +182,10 @@ export function AdminPage() {
   };
 
   const primaryShareUrl = health?.network.share_urls[0] ?? `${window.location.origin}/share`;
+  const activeEvent = health?.active_event ?? null;
+  const exportZipUrl = activeEvent
+    ? api.getEventExportUrl(activeEvent.id, includeRawExport)
+    : "#";
 
   return (
     <div className="admin-root">
@@ -202,12 +269,12 @@ export function AdminPage() {
         </div>
       </section>
 
-      {/* Event & template configuration */}
+      {/* Event, template, PNG overlay & archive export */}
       <section className="admin-two-col">
         <div className="card">
           <h3>当前活动与 300 DPI 模板切换</h3>
           <p className="muted-text">
-            当前激活活动：<strong>{health?.active_event.name}</strong>
+            当前激活活动：<strong>{activeEvent?.name}</strong>
           </p>
 
           <div className="template-grid">
@@ -232,13 +299,87 @@ export function AdminPage() {
             })}
           </div>
 
+          {/* Custom PNG Transparent Overlay */}
+          <div className="v1-box">
+            <div className="v1-box-header">
+              <div>
+                <strong>自定义 PNG 透明相框（Overlay）</strong>
+                <div className="small-note">
+                  支持 1800×1200 (4×6) 或 1200×1800 (2×6) 透明 PNG，合成时自动叠加于成片顶层
+                </div>
+              </div>
+              <div className="row-actions">
+                <label className="btn-primary btn-sm file-input-btn">
+                  {overlayUploading ? "上传中..." : "上传 PNG 相框"}
+                  <input
+                    type="file"
+                    accept="image/png"
+                    className="file-input-hidden"
+                    disabled={overlayUploading}
+                    onChange={(e) => void handleOverlayUpload(e)}
+                  />
+                </label>
+                {activeEvent?.overlay_url && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => void handleDeleteOverlay()}
+                  >
+                    移除相框
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeEvent?.overlay_url ? (
+              <div className="overlay-preview-wrap">
+                <img
+                  src={`${activeEvent.overlay_url}?t=${overlayCacheBust}`}
+                  alt="Custom Event Overlay"
+                  className="overlay-preview-img"
+                />
+              </div>
+            ) : (
+              <div className="small-note">当前未上传自定义相框，使用模板默认页脚样式。</div>
+            )}
+          </div>
+
+          {/* One-click ZIP archive export */}
+          <div className="v1-box">
+            <div className="v1-box-header">
+              <div>
+                <strong>活动照片一键打包归档（ZIP）</strong>
+                <div className="small-note">
+                  包含全部 300 DPI 成片、可选相机原图以及宾客分享名单 `shares.csv`
+                </div>
+              </div>
+              <div className="row-actions">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={includeRawExport}
+                    onChange={(e) => setIncludeRawExport(e.target.checked)}
+                  />
+                  包含原图
+                </label>
+                <a href={exportZipUrl} className="btn-primary btn-sm" download>
+                  下载 ZIP 归档
+                </a>
+              </div>
+            </div>
+          </div>
+
           <h4 className="section-subhead">切换或新建活动</h4>
           <div className="event-list">
             {events.map((evt) => (
               <div key={evt.id} className="event-row">
                 <div>
                   <strong>{evt.name}</strong>
-                  <span className="small-note"> ({evt.active_template_id})</span>
+                  <span className="small-note">
+                    {" "}
+                    ({evt.active_template_id}
+                    {evt.overlay_url ? " · 已配置相框" : ""})
+                  </span>
                 </div>
                 {evt.is_active ? (
                   <span className="pill pill-ok">当前使用中</span>
@@ -280,7 +421,7 @@ export function AdminPage() {
           </form>
         </div>
 
-        {/* Print Queue Monitor */}
+        {/* Print Queue & Offline Share Queue Monitor */}
         <div className="card">
           <h3>持久化打印队列监控 (SQLite)</h3>
           {printJobs.length === 0 ? (
@@ -341,17 +482,49 @@ export function AdminPage() {
             </div>
           )}
 
-          <h4 className="section-subhead">离线分享队列（待联网补发：{shares.length}）</h4>
+          <div className="v1-box-header" style={{ marginTop: 22 }}>
+            <h4 className="section-subhead" style={{ margin: 0 }}>
+              离线分享队列（共 {shares.length} 条 · SMTP{" "}
+              {health?.smtp_configured ? "已配置" : "纯离线暂存"}）
+            </h4>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={flushingShares}
+              onClick={() => void handleFlushShares()}
+            >
+              {flushingShares ? "补发中..." : "立即补发邮件队列"}
+            </button>
+          </div>
+
           {shares.length === 0 ? (
             <p className="muted-text">暂无待发送记录</p>
           ) : (
-            <div className="share-queue-list">
-              {shares.slice(0, 8).map((s) => (
+            <div className="share-queue-list" style={{ marginTop: 10 }}>
+              {shares.slice(0, 12).map((s) => (
                 <div key={s.id} className="event-row">
-                  <span>
-                    [{s.channel}] {s.recipient}
-                  </span>
-                  <span className="pill">{s.status}</span>
+                  <div>
+                    <span>
+                      [{s.channel}] {s.recipient}
+                    </span>
+                    {s.error_message && (
+                      <div className="small-note text-danger">{s.error_message}</div>
+                    )}
+                  </div>
+                  <div className="row-actions">
+                    <span className={`pill status-${s.status === "sent" ? "completed" : s.status}`}>
+                      {s.status}
+                    </span>
+                    {s.status === "failed" && (
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        onClick={() => void handleRetryShare(s.id)}
+                      >
+                        重试
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

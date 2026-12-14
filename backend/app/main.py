@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import html
+import io
 import json
+import os
 import re
+import tempfile
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, UnidentifiedImageError
+from starlette.background import BackgroundTask
 
 from app.config import Settings, load_settings
 from app.database import Database
@@ -36,8 +43,9 @@ from app.models import (
 )
 from app.services.compositor import compose_session_images
 from app.services.print_worker import PrintQueueWorker
+from app.services.share_worker import EmailSenderFn, ShareQueueWorker
 from app.services.ws_hub import WebSocketHub
-from app.utils import get_disk_free_gb, get_lan_ipv4_addresses, utc_now_iso
+from app.utils import atomic_write_bytes, get_disk_free_gb, get_lan_ipv4_addresses, utc_now_iso
 
 
 def _slugify(name: str) -> str:
@@ -57,6 +65,10 @@ def _serialize_template(row: Any) -> dict[str, Any]:
 def _serialize_event(row: Any) -> dict[str, Any]:
     data = dict(row)
     data["is_active"] = bool(data["is_active"])
+    overlay_path = data.pop("overlay_path", None)
+    data["overlay_url"] = (
+        f"/api/events/{data['id']}/overlay" if overlay_path and Path(str(overlay_path)).exists() else None
+    )
     return data
 
 
@@ -92,29 +104,39 @@ def create_app(
     settings: Settings | None = None,
     camera: CameraProvider | None = None,
     printer: PrinterProvider | None = None,
+    email_sender: EmailSenderFn | None = None,
 ) -> FastAPI:
     """Create and configure a FastAPI AlphaBooth application instance."""
     cfg = settings or load_settings()
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
+    cfg.overlays_dir.mkdir(parents=True, exist_ok=True)
 
     db = Database(cfg.db_path)
     cam = camera or _build_camera_provider(cfg)
     prt = printer or _build_printer_provider(cfg)
     ws_hub = WebSocketHub()
     print_worker = PrintQueueWorker(db=db, printer=prt, ws_hub=ws_hub)
+    share_worker = ShareQueueWorker(
+        db=db,
+        settings=cfg,
+        ws_hub=ws_hub,
+        email_sender=email_sender,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await print_worker.start()
+        await share_worker.start()
         try:
             yield
         finally:
+            await share_worker.stop()
             await print_worker.stop()
 
     app = FastAPI(
         title="AlphaBooth Offline Photobooth API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
 
@@ -133,6 +155,7 @@ def create_app(
     app.state.printer = prt
     app.state.ws_hub = ws_hub
     app.state.print_worker = print_worker
+    app.state.share_worker = share_worker
 
     def _get_active_event_and_template() -> tuple[dict[str, Any], dict[str, Any]]:
         with db.connect() as conn:
@@ -182,6 +205,7 @@ def create_app(
         return {
             "status": "warning" if low_disk_warning else "ok",
             "offline_mode": True,
+            "smtp_configured": share_worker.is_email_enabled,
             "sqlite_journal_mode": db.get_journal_mode(),
             "camera": cam.get_status().to_dict(),
             "printer": prt.get_status().to_dict(),
@@ -317,6 +341,166 @@ def create_app(
         await ws_hub.broadcast("event_updated", result)
         return result
 
+    @app.post("/api/events/{event_id}/overlay")
+    async def upload_event_overlay(event_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Overlay PNG exceeds 15MB limit")
+
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                if img.format != "PNG":
+                    raise HTTPException(status_code=400, detail="Overlay must be a PNG image")
+                rgba = img.convert("RGBA")
+                out_buf = io.BytesIO()
+                rgba.save(out_buf, format="PNG", optimize=True)
+                clean_png_bytes = out_buf.getvalue()
+                rgba.close()
+                out_buf.close()
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid PNG image: {exc}") from exc
+
+        target_path = cfg.overlays_dir / f"{event_id}_overlay.png"
+        await asyncio.to_thread(atomic_write_bytes, target_path, clean_png_bytes)
+
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE events SET overlay_path = ? WHERE id = ?",
+                (str(target_path), event_id),
+            )
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        result = _serialize_event(row)
+        if result["is_active"]:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    @app.get("/api/events/{event_id}/overlay")
+    def get_event_overlay(event_id: str) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT overlay_path FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+        if row is None or not row["overlay_path"]:
+            raise HTTPException(status_code=404, detail="Event overlay not configured")
+        path = Path(str(row["overlay_path"]))
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Overlay file missing on disk")
+        return FileResponse(
+            path,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/events/{event_id}/overlay")
+    async def delete_event_overlay(event_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            old_path = existing["overlay_path"]
+            conn.execute("UPDATE events SET overlay_path = NULL WHERE id = ?", (event_id,))
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        if old_path:
+            p = Path(str(old_path))
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+        result = _serialize_event(row)
+        if result["is_active"]:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    @app.get("/api/events/{event_id}/export.zip")
+    async def export_event_archive(
+        event_id: str,
+        include_raw: bool = Query(default=True),
+    ) -> FileResponse:
+        with db.connect() as conn:
+            evt = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if evt is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            session_rows = conn.execute(
+                """
+                SELECT id, raw_files_json, composite_path, created_at
+                FROM sessions
+                WHERE event_id = ? AND status = 'ready'
+                ORDER BY created_at ASC
+                """,
+                (event_id,),
+            ).fetchall()
+            share_rows = conn.execute(
+                """
+                SELECT sq.id, sq.session_id, sq.channel, sq.recipient, sq.status, sq.created_at
+                FROM share_queue sq
+                JOIN sessions s ON s.id = sq.session_id
+                WHERE s.event_id = ?
+                ORDER BY sq.created_at ASC
+                """,
+                (event_id,),
+            ).fetchall()
+
+        slug = str(evt["slug"])
+
+        def _build_zip_file() -> Path:
+            fd, tmp_name = tempfile.mkstemp(prefix=f"alphabooth_{slug}_", suffix=".zip")
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            with zipfile.ZipFile(tmp_path, mode="w", compression=zipfile.ZIP_STORED) as zf:
+                for idx, srow in enumerate(session_rows, start=1):
+                    sid = str(srow["id"])
+                    comp = srow["composite_path"]
+                    if comp and Path(str(comp)).exists():
+                        zf.write(str(comp), arcname=f"composites/{idx:04d}_{sid}.jpg")
+                    if include_raw:
+                        raw_list = json.loads(srow["raw_files_json"] or "[]")
+                        for r_idx, raw_p in enumerate(raw_list, start=1):
+                            if Path(raw_p).exists():
+                                zf.write(raw_p, arcname=f"raw/{sid}/raw_{r_idx:02d}.jpg")
+
+                csv_buf = io.StringIO()
+                writer = csv.writer(csv_buf)
+                writer.writerow(["share_id", "session_id", "channel", "recipient", "status", "created_at"])
+                for sh in share_rows:
+                    writer.writerow([
+                        sh["id"],
+                        sh["session_id"],
+                        sh["channel"],
+                        sh["recipient"],
+                        sh["status"],
+                        sh["created_at"],
+                    ])
+                zf.writestr("shares.csv", csv_buf.getvalue().encode("utf-8-sig"))
+            return tmp_path
+
+        zip_path = await asyncio.to_thread(_build_zip_file)
+
+        def _cleanup(path: Path) -> None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        return FileResponse(
+            zip_path,
+            media_type="application/zip",
+            filename=f"alphabooth_{slug}_archive.zip",
+            background=BackgroundTask(_cleanup, zip_path),
+        )
+
     # ------------------------------------------------------------------
     # Camera LiveView (MJPEG)
     # ------------------------------------------------------------------
@@ -428,6 +612,11 @@ def create_app(
             )
 
         session_dir = cfg.sessions_dir / session_id
+        overlay_path = (
+            Path(str(evt_row["overlay_path"]))
+            if evt_row and evt_row["overlay_path"]
+            else None
+        )
         try:
             composite_path, thumb_path = await asyncio.to_thread(
                 compose_session_images,
@@ -435,6 +624,7 @@ def create_app(
                 dict(tpl_row),
                 session_dir,
                 str(evt_row["name"]) if evt_row else "ALPHABOOTH",
+                overlay_path,
             )
         except Exception as exc:
             with db.connect() as conn:
@@ -749,7 +939,7 @@ def create_app(
     # Offline Share Queue (Email / WhatsApp)
     # ------------------------------------------------------------------
     @app.post("/api/shares")
-    def enqueue_share(payload: ShareCreateRequest) -> dict[str, Any]:
+    async def enqueue_share(payload: ShareCreateRequest) -> dict[str, Any]:
         now = utc_now_iso()
         with db.connect() as conn:
             sess = conn.execute(
@@ -769,7 +959,11 @@ def create_app(
                 (share_id, payload.session_id, payload.channel, payload.recipient.strip(), now, now),
             )
             row = conn.execute("SELECT * FROM share_queue WHERE id = ?", (share_id,)).fetchone()
-        return dict(row)
+        share_dict = dict(row)
+        await ws_hub.broadcast("share_updated", share_dict)
+        if share_worker.is_email_enabled and payload.channel == "email":
+            share_worker.notify()
+        return share_dict
 
     @app.get("/api/shares")
     def list_shares(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
@@ -779,6 +973,50 @@ def create_app(
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    @app.post("/api/shares/flush")
+    async def flush_share_queue() -> dict[str, Any]:
+        if not share_worker.is_email_enabled:
+            return {
+                "smtp_configured": False,
+                "processed": 0,
+                "sent": 0,
+                "failed": 0,
+                "message": "SMTP not configured (pure offline mode). Set ALPHABOOTH_SMTP_HOST to enable delivery.",
+            }
+        summary = await share_worker.flush_pending()
+        return {
+            "smtp_configured": True,
+            **summary,
+            "message": f"已处理 {summary['processed']} 条，成功 {summary['sent']} 条，失败 {summary['failed']} 条",
+        }
+
+    @app.post("/api/shares/{share_id}/retry")
+    async def retry_share(share_id: str) -> dict[str, Any]:
+        now = utc_now_iso()
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM share_queue WHERE id = ?", (share_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Share item not found")
+            if row["status"] != "failed":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Only failed share items can be retried (current: '{row['status']}')",
+                )
+            conn.execute(
+                """
+                UPDATE share_queue
+                SET status = 'pending', error_message = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, share_id),
+            )
+            updated = conn.execute("SELECT * FROM share_queue WHERE id = ?", (share_id,)).fetchone()
+        share_dict = dict(updated)
+        await ws_hub.broadcast("share_updated", share_dict)
+        if share_worker.is_email_enabled:
+            share_worker.notify()
+        return share_dict
 
     # ------------------------------------------------------------------
     # WebSocket Realtime Hub

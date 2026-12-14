@@ -128,6 +128,7 @@ class Database:
                     is_active INTEGER NOT NULL DEFAULT 0,
                     countdown_seconds INTEGER NOT NULL DEFAULT 3,
                     max_copies INTEGER NOT NULL DEFAULT 4,
+                    overlay_path TEXT,
                     created_at TEXT NOT NULL
                 );
 
@@ -175,6 +176,12 @@ class Database:
                     ON share_queue(created_at DESC);
                 """
             )
+            cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(events)").fetchall()
+            }
+            if "overlay_path" not in cols:
+                conn.execute("ALTER TABLE events ADD COLUMN overlay_path TEXT")
 
     def _seed_defaults(self) -> None:
         now = utc_now_iso()

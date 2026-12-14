@@ -30,6 +30,7 @@ export interface EventItem {
   is_active: boolean;
   countdown_seconds: number;
   max_copies: number;
+  overlay_url: string | null;
   created_at: string;
 }
 
@@ -74,6 +75,7 @@ export interface ShareItem {
 export interface HealthResponse {
   status: "ok" | "warning";
   offline_mode: boolean;
+  smtp_configured: boolean;
   sqlite_journal_mode: string;
   camera: {
     provider: string;
@@ -113,6 +115,12 @@ export interface HealthResponse {
 }
 
 export interface WsEventMessage {
-  type: "connected" | "pong" | "session_ready" | "print_job_updated" | "event_updated";
+  type:
+    | "connected"
+    | "pong"
+    | "session_ready"
+    | "print_job_updated"
+    | "event_updated"
+    | "share_updated";
   payload: unknown;
 }

@@ -31,10 +31,12 @@ def compose_session_images(
     template: dict[str, Any],
     output_dir: Path,
     event_name: str = "ALPHABOOTH",
+    overlay_path: Path | None = None,
 ) -> tuple[Path, Path]:
     """Compose 300 DPI print image and 600px lightweight iPad thumbnail atomically.
 
     Opens each raw image inside a context manager to keep peak RAM low on 8GB hosts.
+    If overlay_path points to a valid PNG file, it is alpha-composited on top of the canvas.
     """
     if not raw_paths:
         raise ValueError("Cannot compose session without raw captured images")
@@ -49,6 +51,7 @@ def compose_session_images(
     )
     accent_rgb = _hex_to_rgb(str(template.get("accent_color", "#d4af37")))
     footer_text = str(template.get("footer_text") or event_name).strip()
+    has_overlay = bool(overlay_path and overlay_path.exists())
 
     canvas = Image.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
     try:
@@ -74,48 +77,64 @@ def compose_session_images(
                 fitted.close()
                 rgb_src.close()
 
-            # Crisp accent border around each photo slot
-            draw.rectangle((x, y, x + w, y + h), outline=accent_rgb, width=3)
+            if not has_overlay:
+                # Crisp accent border around each photo slot when no custom overlay is used
+                draw.rectangle((x, y, x + w, y + h), outline=accent_rgb, width=3)
 
-        # Render template footer branding
-        layout_type = str(template.get("layout_type", ""))
-        if layout_type == "2x6_strip4":
-            # Dual identical 2x6 strips (left 0..600, right 600..1200)
-            for strip_offset in (0, canvas_w // 2):
+        # Render default template footer branding only when no custom PNG overlay is active
+        if not has_overlay:
+            layout_type = str(template.get("layout_type", ""))
+            if layout_type == "2x6_strip4":
+                for strip_offset in (0, canvas_w // 2):
+                    draw.line(
+                        [
+                            (strip_offset + 50, canvas_h - 240),
+                            (strip_offset + (canvas_w // 2) - 50, canvas_h - 240),
+                        ],
+                        fill=accent_rgb,
+                        width=4,
+                    )
+                    draw.text(
+                        (strip_offset + 60, canvas_h - 200),
+                        footer_text[:28],
+                        fill=(30, 30, 35),
+                    )
+                    draw.text(
+                        (strip_offset + 60, canvas_h - 150),
+                        "2x6 PHOTO STRIP  •  300 DPI",
+                        fill=(110, 110, 120),
+                    )
+            else:
                 draw.line(
-                    [
-                        (strip_offset + 50, canvas_h - 240),
-                        (strip_offset + (canvas_w // 2) - 50, canvas_h - 240),
-                    ],
+                    [(60, canvas_h - 120), (canvas_w - 60, canvas_h - 120)],
                     fill=accent_rgb,
                     width=4,
                 )
                 draw.text(
-                    (strip_offset + 60, canvas_h - 200),
-                    footer_text[:28],
+                    (60, canvas_h - 90),
+                    footer_text[:64],
                     fill=(30, 30, 35),
                 )
                 draw.text(
-                    (strip_offset + 60, canvas_h - 150),
-                    "2x6 PHOTO STRIP  •  300 DPI",
-                    fill=(110, 110, 120),
+                    (canvas_w - 320, canvas_h - 90),
+                    "ALPHABOOTH 300 DPI",
+                    fill=(120, 120, 130),
                 )
-        else:
-            draw.line(
-                [(60, canvas_h - 120), (canvas_w - 60, canvas_h - 120)],
-                fill=accent_rgb,
-                width=4,
-            )
-            draw.text(
-                (60, canvas_h - 90),
-                footer_text[:64],
-                fill=(30, 30, 35),
-            )
-            draw.text(
-                (canvas_w - 320, canvas_h - 90),
-                "ALPHABOOTH 300 DPI",
-                fill=(120, 120, 130),
-            )
+        elif overlay_path is not None:
+            with Image.open(overlay_path) as ov_src:
+                ov_rgba = ov_src.convert("RGBA")
+                if ov_rgba.size != (canvas_w, canvas_h):
+                    resized_ov = ov_rgba.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+                    ov_rgba.close()
+                    ov_rgba = resized_ov
+                base_rgba = canvas.convert("RGBA")
+                blended = Image.alpha_composite(base_rgba, ov_rgba)
+                rgb_blended = blended.convert("RGB")
+                canvas.paste(rgb_blended)
+                rgb_blended.close()
+                blended.close()
+                base_rgba.close()
+                ov_rgba.close()
 
         # 1) Save 300 DPI composite atomically
         composite_path = output_dir / "composite_300dpi.jpg"

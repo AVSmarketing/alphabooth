@@ -22,6 +22,13 @@ class Settings:
     dnp_queue_4x6: str = "DNP_RX1HS_4x6"
     dnp_queue_2x6_cut: str = "DNP_RX1HS_2x6_Cut"
     sony_crsdk_dll: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    share_poll_interval_seconds: float = 30.0
 
     @property
     def db_path(self) -> Path:
@@ -30,6 +37,14 @@ class Settings:
     @property
     def sessions_dir(self) -> Path:
         return self.data_dir / "sessions"
+
+    @property
+    def overlays_dir(self) -> Path:
+        return self.data_dir / "overlays"
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host.strip())
 
 
 def load_settings(data_dir_override: Path | None = None) -> Settings:
@@ -53,4 +68,11 @@ def load_settings(data_dir_override: Path | None = None) -> Settings:
         dnp_queue_4x6=os.getenv("ALPHABOOTH_DNP_QUEUE_4X6", "DNP_RX1HS_4x6"),
         dnp_queue_2x6_cut=os.getenv("ALPHABOOTH_DNP_QUEUE_2X6_CUT", "DNP_RX1HS_2x6_Cut"),
         sony_crsdk_dll=os.getenv("ALPHABOOTH_SONY_CRSDK_DLL", ""),
+        smtp_host=os.getenv("ALPHABOOTH_SMTP_HOST", ""),
+        smtp_port=int(os.getenv("ALPHABOOTH_SMTP_PORT", "587")),
+        smtp_user=os.getenv("ALPHABOOTH_SMTP_USER", ""),
+        smtp_password=os.getenv("ALPHABOOTH_SMTP_PASS", ""),
+        smtp_from=os.getenv("ALPHABOOTH_SMTP_FROM", ""),
+        smtp_use_tls=os.getenv("ALPHABOOTH_SMTP_USE_TLS", "true").lower() in ("1", "true", "yes"),
+        share_poll_interval_seconds=float(os.getenv("ALPHABOOTH_SHARE_POLL_SECONDS", "30.0")),
     )
