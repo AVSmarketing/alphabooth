@@ -52,6 +52,9 @@ export function LauncherPage() {
             <Link to="/share" className="btn-secondary">
               iPad 分享台 (/share)
             </Link>
+            <Link to="/slideshow" className="btn-secondary">
+              大屏投影 (/slideshow)
+            </Link>
             <Link to="/setup" className="btn-primary">
               + 新建活动（New Event）
             </Link>

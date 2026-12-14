@@ -28,6 +28,7 @@ class EventCreateRequest(BaseModel):
     max_copies: int = Field(default=4, ge=1, le=10)
     auto_print_copies: int = Field(default=0, ge=0, le=4)
     auto_reset_seconds: int = Field(default=30, ge=5, le=120)
+    slideshow_interval_seconds: int = Field(default=6, ge=3, le=60)
     activate: bool = True
 
 
@@ -44,6 +45,7 @@ class EventUpdateRequest(BaseModel):
     max_copies: int | None = Field(default=None, ge=1, le=10)
     auto_print_copies: int | None = Field(default=None, ge=0, le=4)
     auto_reset_seconds: int | None = Field(default=None, ge=5, le=120)
+    slideshow_interval_seconds: int | None = Field(default=None, ge=3, le=60)
 
 
 class SessionStartRequest(BaseModel):

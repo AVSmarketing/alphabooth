@@ -43,6 +43,10 @@ class Settings:
         return self.data_dir / "overlays"
 
     @property
+    def bgm_dir(self) -> Path:
+        return self.data_dir / "bgm"
+
+    @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host.strip())
 

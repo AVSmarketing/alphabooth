@@ -80,7 +80,10 @@ export interface EventItem {
   max_copies: number;
   auto_print_copies: number;
   auto_reset_seconds: number;
+  slideshow_interval_seconds: number;
   overlay_url: string | null;
+  bgm_url: string | null;
+  bgm_filename: string | null;
   session_count?: number;
   created_at: string;
 }

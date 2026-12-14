@@ -83,6 +83,7 @@ export const api = {
     max_copies: number;
     auto_print_copies?: number;
     auto_reset_seconds?: number;
+    slideshow_interval_seconds?: number;
     activate: boolean;
   }) =>
     requestJson<EventItem>("/api/events", {
@@ -104,6 +105,7 @@ export const api = {
       max_copies: number;
       auto_print_copies: number;
       auto_reset_seconds: number;
+      slideshow_interval_seconds: number;
     }>,
   ) =>
     requestJson<EventItem>(`/api/events/${eventId}`, {
@@ -127,6 +129,21 @@ export const api = {
   },
   deleteEventOverlay: (eventId: string) =>
     requestJson<EventItem>(`/api/events/${eventId}/overlay`, { method: "DELETE" }),
+  uploadEventBgm: async (eventId: string, file: File): Promise<EventItem> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/events/${eventId}/bgm`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as EventItem;
+  },
+  deleteEventBgm: (eventId: string) =>
+    requestJson<EventItem>(`/api/events/${eventId}/bgm`, { method: "DELETE" }),
   getEventExportUrl: (eventId: string, includeRaw: boolean) =>
     `/api/events/${eventId}/export.zip?include_raw=${includeRaw ? "true" : "false"}`,
 

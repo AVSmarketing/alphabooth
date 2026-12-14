@@ -72,5 +72,6 @@
 - [x] **GIF / Boomerang 动图模式**：支持普通连拍自动附赠 Boomerang Ping-Pong 动图及 `/booth` 极速 4 连拍 Boomerang 模式，手机扫码页 `/download/{id}`、iPad `/share` 与活动 ZIP 归档全链路支持
 - [ ] **绿幕抠图与 AI 风格化**（本地 GPU 可选 / 离线推理）：支持虚拟背景替换
 - [x] **宾客手写签名与祝福涂鸦**：拍摄后在 `/booth` 触屏或 `/share` iPad（支持 Apple Pencil）上直接手写签名/涂鸦，无损烘焙进 300 DPI 打印成片与缩略图
+- [x] **大屏实时投影轮播与背景音乐 (`/slideshow`)**：支持 HDMI 外接投影仪/LED 大屏全屏放映、Ken Burns 慢推镜动效、WebSocket 新拍照片秒级插播提示、扫码取图二维码、后台上传自定义 MP3/WAV/M4A 背景音乐及 100% 离线内置 Web Audio 婚礼钢琴曲
 - [ ] **多机位集中监控**：多台 AlphaBooth 主机通过局域网汇总至总控面板，统一监控余纸与出片统计
 - [ ] **品牌数据分析报表**：统计场次拍摄量、打印张数、扫码率与热门模板

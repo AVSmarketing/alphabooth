@@ -23,6 +23,8 @@ export function AdminPage() {
   const [newEventTpl, setNewEventTpl] = useState("4x6_grid3");
   const [overlayUploading, setOverlayUploading] = useState(false);
   const [overlayCacheBust, setOverlayCacheBust] = useState(0);
+  const [bgmUploading, setBgmUploading] = useState(false);
+  const [bgmCacheBust, setBgmCacheBust] = useState(0);
   const [includeRawExport, setIncludeRawExport] = useState(true);
   const [flushingShares, setFlushingShares] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -140,6 +142,34 @@ export function AdminPage() {
     }
   };
 
+  const handleBgmUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !health) return;
+    setBgmUploading(true);
+    try {
+      await api.uploadEventBgm(health.active_event.id, file);
+      setBgmCacheBust(Date.now());
+      setStatusToast("大屏投影背景音乐已上传并生效！");
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "上传背景音乐失败");
+    } finally {
+      setBgmUploading(false);
+    }
+  };
+
+  const handleDeleteBgm = async () => {
+    if (!health) return;
+    try {
+      await api.deleteEventBgm(health.active_event.id);
+      setStatusToast("已移除自定义音乐，大屏将使用内置离线婚礼钢琴曲");
+      await refreshAll();
+    } catch (err) {
+      setStatusToast(err instanceof Error ? err.message : "移除背景音乐失败");
+    }
+  };
+
   const handleFlushShares = async () => {
     setFlushingShares(true);
     try {
@@ -209,6 +239,9 @@ export function AdminPage() {
           </Link>
           <Link to="/share" className="btn-secondary">
             分享台 (/share)
+          </Link>
+          <Link to="/slideshow" className="btn-secondary">
+            大屏投影 (/slideshow)
           </Link>
           <button type="button" className="btn-primary" onClick={() => void refreshAll()}>
             刷新状态
@@ -347,6 +380,54 @@ export function AdminPage() {
               </div>
             ) : (
               <div className="small-note">当前未上传自定义相框，使用模板默认页脚样式。</div>
+            )}
+          </div>
+
+          {/* Big-Screen Slideshow & Background Music (BGM) */}
+          <div className="v1-box">
+            <div className="v1-box-header">
+              <div>
+                <strong>大屏实时投影背景音乐（BGM）</strong>
+                <div className="small-note">
+                  支持 MP3 / WAV / M4A / OGG（最大 30MB），在 /slideshow 投影大屏循环播放
+                </div>
+              </div>
+              <div className="row-actions">
+                <Link to="/slideshow" className="btn-secondary btn-sm">
+                  打开大屏投影
+                </Link>
+                <label className="btn-primary btn-sm file-input-btn">
+                  {bgmUploading ? "上传中..." : "上传背景音乐"}
+                  <input
+                    type="file"
+                    accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                    className="file-input-hidden"
+                    disabled={bgmUploading}
+                    onChange={(e) => void handleBgmUpload(e)}
+                  />
+                </label>
+                {activeEvent?.bgm_url && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => void handleDeleteBgm()}
+                  >
+                    移除音乐
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeEvent?.bgm_url ? (
+              <audio
+                controls
+                className="bgm-audio-preview"
+                src={`${activeEvent.bgm_url}?t=${bgmCacheBust}`}
+              />
+            ) : (
+              <div className="small-note">
+                当前未上传自定义音乐，大屏投影将自动播放内置 100% 离线婚礼钢琴背景乐。
+              </div>
             )}
           </div>
 

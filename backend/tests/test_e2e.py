@@ -479,3 +479,46 @@ def test_guest_signature_overlay_on_300dpi_composite(tmp_path: Path) -> None:
             assert dpi is not None and round(dpi[0]) == 300
             r, g, b = comp.getpixel((220, 220))
             assert r > 200 and g > 170 and b < 120
+
+
+def test_event_bgm_upload_stream_delete_and_slideshow_interval(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # Reject unsupported extension
+        bad = client.post(
+            "/api/events/evt_default/bgm",
+            files={"file": ("notes.txt", b"not audio", "text/plain")},
+        )
+        assert bad.status_code == 400
+
+        # Upload a valid MP3 payload
+        fake_mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x00" * 64
+        up = client.post(
+            "/api/events/evt_default/bgm",
+            files={"file": ("wedding_waltz.mp3", fake_mp3, "audio/mpeg")},
+        )
+        assert up.status_code == 200
+        ev = up.json()
+        assert ev["bgm_url"] == "/api/events/evt_default/bgm"
+        assert ev["bgm_filename"] == "evt_default_bgm.mp3"
+
+        # Stream the uploaded BGM
+        stream = client.get("/api/events/evt_default/bgm")
+        assert stream.status_code == 200
+        assert stream.headers["content-type"].startswith("audio/")
+        assert stream.content == fake_mp3
+
+        # Update slideshow interval
+        upd = client.patch(
+            "/api/events/evt_default",
+            json={"slideshow_interval_seconds": 10},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["slideshow_interval_seconds"] == 10
+
+        # Delete BGM
+        removed = client.delete("/api/events/evt_default/bgm")
+        assert removed.status_code == 200
+        assert removed.json()["bgm_url"] is None
+        assert client.get("/api/events/evt_default/bgm").status_code == 404
+

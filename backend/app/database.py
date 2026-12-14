@@ -169,7 +169,9 @@ class Database:
                     max_copies INTEGER NOT NULL DEFAULT 4,
                     auto_print_copies INTEGER NOT NULL DEFAULT 0,
                     auto_reset_seconds INTEGER NOT NULL DEFAULT 30,
+                    slideshow_interval_seconds INTEGER NOT NULL DEFAULT 6,
                     overlay_path TEXT,
+                    bgm_path TEXT,
                     created_at TEXT NOT NULL
                 );
 
@@ -224,6 +226,7 @@ class Database:
             }
             migrations = [
                 ("overlay_path", "ALTER TABLE events ADD COLUMN overlay_path TEXT"),
+                ("bgm_path", "ALTER TABLE events ADD COLUMN bgm_path TEXT"),
                 ("event_date", "ALTER TABLE events ADD COLUMN event_date TEXT NOT NULL DEFAULT ''"),
                 ("monogram", "ALTER TABLE events ADD COLUMN monogram TEXT NOT NULL DEFAULT 'A&B'"),
                 ("album_dir", "ALTER TABLE events ADD COLUMN album_dir TEXT"),
@@ -246,6 +249,10 @@ class Database:
                 (
                     "auto_reset_seconds",
                     "ALTER TABLE events ADD COLUMN auto_reset_seconds INTEGER NOT NULL DEFAULT 30",
+                ),
+                (
+                    "slideshow_interval_seconds",
+                    "ALTER TABLE events ADD COLUMN slideshow_interval_seconds INTEGER NOT NULL DEFAULT 6",
                 ),
             ]
             for col_name, ddl in migrations:

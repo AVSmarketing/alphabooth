@@ -79,6 +79,14 @@ def _serialize_event(row: Any, default_sessions_dir: Path | None = None) -> dict
     data["overlay_url"] = (
         f"/api/events/{data['id']}/overlay" if overlay_path and Path(str(overlay_path)).exists() else None
     )
+    bgm_path = data.pop("bgm_path", None)
+    if bgm_path and Path(str(bgm_path)).exists():
+        data["bgm_url"] = f"/api/events/{data['id']}/bgm"
+        data["bgm_filename"] = Path(str(bgm_path)).name
+    else:
+        data["bgm_url"] = None
+        data["bgm_filename"] = None
+    data["slideshow_interval_seconds"] = int(data.get("slideshow_interval_seconds") or 6)
     if not data.get("album_dir") and default_sessions_dir is not None:
         data["effective_album_dir"] = str(default_sessions_dir)
     else:
@@ -129,6 +137,7 @@ def create_app(
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
     cfg.overlays_dir.mkdir(parents=True, exist_ok=True)
+    cfg.bgm_dir.mkdir(parents=True, exist_ok=True)
 
     db = Database(cfg.db_path)
     cam = camera or _build_camera_provider(cfg)
@@ -439,8 +448,8 @@ def create_app(
                     id, name, slug, event_date, monogram, album_dir,
                     active_template_id, frame_style_id, ui_theme, photo_filter,
                     is_active, countdown_seconds, max_copies,
-                    auto_print_copies, auto_reset_seconds, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    auto_print_copies, auto_reset_seconds, slideshow_interval_seconds, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -458,6 +467,7 @@ def create_app(
                     payload.max_copies,
                     payload.auto_print_copies,
                     payload.auto_reset_seconds,
+                    payload.slideshow_interval_seconds,
                     now,
                 ),
             )
@@ -534,6 +544,11 @@ def create_app(
                 if payload.auto_reset_seconds is not None
                 else existing["auto_reset_seconds"]
             )
+            new_slideshow_interval = (
+                payload.slideshow_interval_seconds
+                if payload.slideshow_interval_seconds is not None
+                else existing["slideshow_interval_seconds"]
+            )
 
             conn.execute(
                 """
@@ -541,7 +556,8 @@ def create_app(
                 SET name = ?, event_date = ?, monogram = ?, album_dir = ?,
                     active_template_id = ?, frame_style_id = ?, ui_theme = ?,
                     photo_filter = ?, countdown_seconds = ?, max_copies = ?,
-                    auto_print_copies = ?, auto_reset_seconds = ?
+                    auto_print_copies = ?, auto_reset_seconds = ?,
+                    slideshow_interval_seconds = ?
                 WHERE id = ?
                 """,
                 (
@@ -557,6 +573,7 @@ def create_app(
                     new_max_copies,
                     new_auto_print,
                     new_auto_reset,
+                    new_slideshow_interval,
                     event_id,
                 ),
             )
@@ -658,7 +675,98 @@ def create_app(
                 except OSError:
                     pass
 
-        result = _serialize_event(row)
+        result = _serialize_event(row, cfg.sessions_dir)
+        if result["is_active"]:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    _BGM_MIME_BY_EXT = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+    }
+
+    @app.post("/api/events/{event_id}/bgm")
+    async def upload_event_bgm(event_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            old_bgm = existing["bgm_path"]
+
+        filename = (file.filename or "").strip()
+        ext = Path(filename).suffix.lower()
+        if ext not in _BGM_MIME_BY_EXT:
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported audio format. Please upload .mp3, .wav, .m4a, or .ogg",
+            )
+
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
+        if len(raw_bytes) > 30 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="BGM audio exceeds 30MB limit")
+
+        target_path = cfg.bgm_dir / f"{event_id}_bgm{ext}"
+        await asyncio.to_thread(atomic_write_bytes, target_path, raw_bytes)
+
+        if old_bgm and str(old_bgm) != str(target_path):
+            try:
+                Path(str(old_bgm)).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE events SET bgm_path = ? WHERE id = ?",
+                (str(target_path), event_id),
+            )
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        result = _serialize_event(row, cfg.sessions_dir)
+        if result["is_active"]:
+            await ws_hub.broadcast("event_updated", result)
+        return result
+
+    @app.get("/api/events/{event_id}/bgm")
+    def get_event_bgm(event_id: str) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT bgm_path FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+        if row is None or not row["bgm_path"]:
+            raise HTTPException(status_code=404, detail="Event BGM not configured")
+        path = Path(str(row["bgm_path"]))
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="BGM file missing on disk")
+        media_type = _BGM_MIME_BY_EXT.get(path.suffix.lower(), "audio/mpeg")
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/events/{event_id}/bgm")
+    async def delete_event_bgm(event_id: str) -> dict[str, Any]:
+        with db.connect() as conn:
+            existing = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            old_path = existing["bgm_path"]
+            conn.execute("UPDATE events SET bgm_path = NULL WHERE id = ?", (event_id,))
+            row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+
+        if old_path:
+            p = Path(str(old_path))
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+        result = _serialize_event(row, cfg.sessions_dir)
         if result["is_active"]:
             await ws_hub.broadcast("event_updated", result)
         return result
@@ -1431,6 +1539,7 @@ def create_app(
     @app.get("/setup/{event_id}", include_in_schema=False)
     @app.get("/booth", include_in_schema=False)
     @app.get("/share", include_in_schema=False)
+    @app.get("/slideshow", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
     def serve_spa(event_id: str | None = None) -> Any:
         _ = event_id
