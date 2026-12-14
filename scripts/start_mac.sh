@@ -6,13 +6,24 @@ cd "$ROOT_DIR"
 
 echo "=== AlphaBooth macOS / Linux 一键安装与启动 ==="
 
-if [ ! -d "backend/.venv" ]; then
+# Prefer Python 3.12/3.13 if available, otherwise fall back to default python3 (3.14+ supported)
+PYTHON_BIN="python3"
+for candidate in python3.12 python3.13 python3.11; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    PYTHON_BIN="$candidate"
+    break
+  fi
+done
+echo "使用 Python: $($PYTHON_BIN --version)"
+
+if [ ! -x "backend/.venv/bin/uvicorn" ]; then
   echo "[1/3] 创建 Python 虚拟环境并安装后端依赖..."
-  python3 -m venv backend/.venv
+  rm -rf backend/.venv
+  "$PYTHON_BIN" -m venv backend/.venv
   backend/.venv/bin/pip install --upgrade pip
   backend/.venv/bin/pip install -r backend/requirements.txt
 else
-  echo "[1/3] 检测到后端虚拟环境，跳过创建。"
+  echo "[1/3] 检测到后端虚拟环境已就绪，跳过安装。"
 fi
 
 if [ ! -d "frontend/dist" ]; then
