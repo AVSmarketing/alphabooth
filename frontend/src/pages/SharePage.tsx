@@ -83,9 +83,10 @@ export function SharePage() {
   });
 
   const lanBase = resolveLanBaseUrl(health);
+  const uiTheme = health?.active_event.ui_theme ?? "obsidian_gold";
 
   return (
-    <div className="share-root">
+    <div className="share-root" data-theme={uiTheme}>
       <div className="share-container">
         <header className="share-header">
           <div className="share-header-left">

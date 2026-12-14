@@ -42,7 +42,11 @@ from app.models import (
     SessionStartRequest,
     ShareCreateRequest,
 )
-from app.services.compositor import compose_session_images, render_frame_preview_bytes
+from app.services.compositor import (
+    PHOTO_FILTER_PRESETS,
+    compose_session_images,
+    render_frame_preview_bytes,
+)
 from app.services.frame_styles import FRAME_COLLECTIONS, LUXURY_FRAME_STYLES, get_frame_style
 from app.services.print_worker import PrintQueueWorker
 from app.services.share_worker import EmailSenderFn, ShareQueueWorker
@@ -346,6 +350,7 @@ def create_app(
             "total": len(LUXURY_FRAME_STYLES),
             "collections": FRAME_COLLECTIONS,
             "styles": [s.to_dict() for s in LUXURY_FRAME_STYLES],
+            "filters": PHOTO_FILTER_PRESETS,
         }
 
     @app.get("/api/frames/preview")
@@ -355,6 +360,7 @@ def create_app(
         name: str = Query(default="Julian & Eleanor"),
         date: str = Query(default="2026-12-20"),
         monogram: str = Query(default="J&E"),
+        photo_filter: str = Query(default="natural"),
         event_id: str | None = Query(default=None),
     ) -> Response:
         with db.connect() as conn:
@@ -380,6 +386,7 @@ def create_app(
             monogram,
             overlay_path,
             560,
+            photo_filter,
         )
         return Response(
             content=jpeg_bytes,
@@ -424,9 +431,10 @@ def create_app(
                 """
                 INSERT INTO events (
                     id, name, slug, event_date, monogram, album_dir,
-                    active_template_id, frame_style_id, is_active, countdown_seconds,
-                    max_copies, auto_print_copies, auto_reset_seconds, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    active_template_id, frame_style_id, ui_theme, photo_filter,
+                    is_active, countdown_seconds, max_copies,
+                    auto_print_copies, auto_reset_seconds, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -437,6 +445,8 @@ def create_app(
                     album_dir_clean,
                     payload.active_template_id,
                     valid_frame_style,
+                    payload.ui_theme,
+                    payload.photo_filter,
                     1 if payload.activate else 0,
                     payload.countdown_seconds,
                     payload.max_copies,
@@ -491,6 +501,14 @@ def create_app(
                 if payload.frame_style_id is not None
                 else existing["frame_style_id"]
             )
+            new_ui_theme = (
+                payload.ui_theme if payload.ui_theme is not None else existing["ui_theme"]
+            )
+            new_photo_filter = (
+                payload.photo_filter
+                if payload.photo_filter is not None
+                else existing["photo_filter"]
+            )
 
             new_countdown = (
                 payload.countdown_seconds
@@ -515,8 +533,9 @@ def create_app(
                 """
                 UPDATE events
                 SET name = ?, event_date = ?, monogram = ?, album_dir = ?,
-                    active_template_id = ?, frame_style_id = ?, countdown_seconds = ?,
-                    max_copies = ?, auto_print_copies = ?, auto_reset_seconds = ?
+                    active_template_id = ?, frame_style_id = ?, ui_theme = ?,
+                    photo_filter = ?, countdown_seconds = ?, max_copies = ?,
+                    auto_print_copies = ?, auto_reset_seconds = ?
                 WHERE id = ?
                 """,
                 (
@@ -526,6 +545,8 @@ def create_app(
                     new_album_dir,
                     new_tpl,
                     new_frame_style,
+                    new_ui_theme,
+                    new_photo_filter,
                     new_countdown,
                     new_max_copies,
                     new_auto_print,
@@ -849,6 +870,7 @@ def create_app(
                 str(evt_row["frame_style_id"]) if evt_row else "vogue_obsidian_gold",
                 str(evt_row["event_date"]) if evt_row else "",
                 str(evt_row["monogram"]) if evt_row else "A&B",
+                str(evt_row["photo_filter"]) if evt_row else "natural",
             )
         except Exception as exc:
             with db.connect() as conn:

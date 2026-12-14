@@ -250,6 +250,67 @@ def _draw_footer_typography(
     _draw_centered_text(draw, cx, date_y, meta_line, sub_font, muted_rgb)
 
 
+PHOTO_FILTER_PRESETS: list[dict[str, str]] = [
+    {"id": "natural", "name": "经典原色", "tagline": "Sony 真实色彩还原"},
+    {"id": "vogue_bw", "name": "高定黑白胶片", "tagline": "Vogue 杂志高反差黑白"},
+    {"id": "warm_candle", "name": "暖调烛光婚礼", "tagline": "香槟暖调氛围肤色"},
+    {"id": "soft_bright", "name": "清透日系白皙", "tagline": "柔和提亮 · 婚礼人像爆款"},
+    {"id": "vintage_film", "name": "复古金标胶片", "tagline": "微褪色暗部 · 电影颗粒感"},
+]
+
+
+def _apply_photo_filter(img: Image.Image, photo_filter: str, force_bw: bool = False) -> Image.Image:
+    """Apply lightweight, 100% offline editorial color grading to a cropped RGB photo slot."""
+    active_filter = "vogue_bw" if force_bw else (photo_filter or "natural")
+    if active_filter == "natural":
+        return img
+
+    if active_filter == "vogue_bw":
+        bw = ImageOps.grayscale(img)
+        bw = ImageEnhance.Contrast(bw).enhance(1.22)
+        bw = ImageEnhance.Brightness(bw).enhance(1.03)
+        res = bw.convert("RGB")
+        bw.close()
+        return res
+
+    if active_filter == "warm_candle":
+        r, g, b = img.split()
+        r = r.point(lambda p: min(255, int(p * 1.07 + 6)))
+        g = g.point(lambda p: min(255, int(p * 1.02 + 2)))
+        b = b.point(lambda p: max(0, int(p * 0.92)))
+        merged = Image.merge("RGB", (r, g, b))
+        r.close()
+        g.close()
+        b.close()
+        out = ImageEnhance.Contrast(merged).enhance(1.06)
+        merged.close()
+        return out
+
+    if active_filter == "soft_bright":
+        bright = ImageEnhance.Brightness(img).enhance(1.09)
+        soft = ImageEnhance.Contrast(bright).enhance(0.95)
+        bright.close()
+        out = ImageEnhance.Color(soft).enhance(1.06)
+        soft.close()
+        return out
+
+    if active_filter == "vintage_film":
+        r, g, b = img.split()
+        # Lifted blacks + warm golden highlights
+        r = r.point(lambda p: min(255, int(14 + p * 0.96)))
+        g = g.point(lambda p: min(255, int(12 + p * 0.93)))
+        b = b.point(lambda p: min(255, int(18 + p * 0.85)))
+        merged = Image.merge("RGB", (r, g, b))
+        r.close()
+        g.close()
+        b.close()
+        out = ImageEnhance.Color(merged).enhance(0.86)
+        merged.close()
+        return out
+
+    return img
+
+
 def _render_canvas(
     raw_images: list[Image.Image],
     template: dict[str, Any],
@@ -258,6 +319,7 @@ def _render_canvas(
     event_date: str = "",
     monogram: str = "A&B",
     overlay_path: Path | None = None,
+    photo_filter: str = "natural",
 ) -> Image.Image:
     """Render full 300 DPI RGB composite canvas for any of the 36 luxury frame styles & 5 sizes."""
     style = get_frame_style(frame_style_id)
@@ -278,7 +340,7 @@ def _render_canvas(
     canvas = Image.new("RGB", (canvas_w, canvas_h), bg_rgb)
     draw = ImageDraw.Draw(canvas)
 
-    # 1) Draw photo slots
+    # 1) Draw photo slots with editorial filter
     for slot in slots:
         shot_idx = int(slot.get("shot_index", 0))
         src_img = raw_images[shot_idx % len(raw_images)]
@@ -293,12 +355,10 @@ def _render_canvas(
             method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
-        if style.bw_photos:
-            bw = ImageOps.grayscale(fitted)
-            bw = ImageEnhance.Contrast(bw).enhance(1.18)
+        graded = _apply_photo_filter(fitted, photo_filter=photo_filter, force_bw=style.bw_photos)
+        if graded is not fitted:
             fitted.close()
-            fitted = bw.convert("RGB")
-            bw.close()
+            fitted = graded
 
         canvas.paste(fitted, (x, y))
         fitted.close()
@@ -393,6 +453,7 @@ def compose_session_images(
     frame_style_id: str | None = None,
     event_date: str = "",
     monogram: str = "A&B",
+    photo_filter: str = "natural",
 ) -> tuple[Path, Path]:
     """Compose 300 DPI print image and 600px lightweight iPad thumbnail atomically."""
     if not raw_paths:
@@ -413,6 +474,7 @@ def compose_session_images(
             event_date=event_date,
             monogram=monogram,
             overlay_path=overlay_path,
+            photo_filter=photo_filter,
         )
         try:
             # 1) Save 300 DPI composite atomically
@@ -488,8 +550,9 @@ def render_frame_preview_bytes(
     monogram: str = "J&E",
     overlay_path: Path | None = None,
     max_dim: int = 560,
+    photo_filter: str = "natural",
 ) -> bytes:
-    """Render a lightweight JPEG preview of any (frame_style, template_size) combination."""
+    """Render a lightweight JPEG preview of any (frame_style, template_size, photo_filter) combination."""
     samples = [_make_editorial_sample_photo(i) for i in range(4)]
     try:
         canvas = _render_canvas(
@@ -500,6 +563,7 @@ def render_frame_preview_bytes(
             event_date=event_date,
             monogram=monogram,
             overlay_path=overlay_path,
+            photo_filter=photo_filter,
         )
         try:
             scale = min(max_dim / float(canvas.width), max_dim / float(canvas.height), 1.0)

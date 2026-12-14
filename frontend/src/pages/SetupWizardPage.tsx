@@ -9,7 +9,10 @@ import type {
   FrameStyleItem,
   HealthResponse,
   PathCheckResponse,
+  PhotoFilterId,
+  PhotoFilterPreset,
   TemplateItem,
+  UiTheme,
 } from "../types";
 
 type WizardStep = 1 | 2 | 3 | 4;
@@ -36,6 +39,7 @@ export function SetupWizardPage() {
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [collections, setCollections] = useState<FrameCollectionItem[]>([]);
   const [frameStyles, setFrameStyles] = useState<FrameStyleItem[]>([]);
+  const [photoFilters, setPhotoFilters] = useState<PhotoFilterPreset[]>([]);
   const [activeCollection, setActiveCollection] = useState<string>("all");
   const [savedEventId, setSavedEventId] = useState<string | null>(routeEventId ?? null);
 
@@ -47,6 +51,8 @@ export function SetupWizardPage() {
   const [albumDirTouched, setAlbumDirTouched] = useState(false);
   const [templateId, setTemplateId] = useState("4x6_portrait");
   const [frameStyleId, setFrameStyleId] = useState("vogue_obsidian_gold");
+  const [uiTheme, setUiTheme] = useState<UiTheme>("obsidian_gold");
+  const [photoFilter, setPhotoFilter] = useState<PhotoFilterId>("natural");
   const [countdownSec, setCountdownSec] = useState(3);
   const [maxCopies, setMaxCopies] = useState(4);
   const [autoPrintCopies, setAutoPrintCopies] = useState(0);
@@ -79,6 +85,7 @@ export function SetupWizardPage() {
       setTemplates(tpls);
       setCollections(stylesRes.collections);
       setFrameStyles(stylesRes.styles);
+      setPhotoFilters(stylesRes.filters ?? []);
 
       if (routeEventId) {
         const found = evts.find((e) => e.id === routeEventId);
@@ -91,6 +98,8 @@ export function SetupWizardPage() {
           setAlbumDirTouched(true);
           setTemplateId(found.active_template_id);
           setFrameStyleId(found.frame_style_id || "vogue_obsidian_gold");
+          setUiTheme(found.ui_theme || "obsidian_gold");
+          setPhotoFilter(found.photo_filter || "natural");
           setCountdownSec(found.countdown_seconds);
           setMaxCopies(found.max_copies);
           setAutoPrintCopies(found.auto_print_copies);
@@ -147,13 +156,24 @@ export function SetupWizardPage() {
           name: eventName,
           date: eventDate,
           monogram,
+          photo_filter: photoFilter,
           event_id: overlayUrl ? savedEventId : null,
           bust: overlayBust,
         }),
       );
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [frameStyleId, templateId, eventName, eventDate, monogram, overlayUrl, savedEventId, overlayBust]);
+  }, [
+    frameStyleId,
+    templateId,
+    eventName,
+    eventDate,
+    monogram,
+    photoFilter,
+    overlayUrl,
+    savedEventId,
+    overlayBust,
+  ]);
 
   const persistEvent = async (activateNow: boolean): Promise<EventItem | null> => {
     if (!eventName.trim()) {
@@ -172,6 +192,8 @@ export function SetupWizardPage() {
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
           frame_style_id: frameStyleId,
+          ui_theme: uiTheme,
+          photo_filter: photoFilter,
           countdown_seconds: countdownSec,
           max_copies: maxCopies,
           auto_print_copies: autoPrintCopies,
@@ -188,6 +210,8 @@ export function SetupWizardPage() {
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
           frame_style_id: frameStyleId,
+          ui_theme: uiTheme,
+          photo_filter: photoFilter,
           countdown_seconds: countdownSec,
           max_copies: maxCopies,
           auto_print_copies: autoPrintCopies,
@@ -558,6 +582,46 @@ export function SetupWizardPage() {
                 })}
               </div>
 
+              {/* Dual Kiosk Theme & 5 Offline Editorial Photo Filters */}
+              <div className="form-row-2">
+                <div className="v1-box" style={{ marginTop: 0 }}>
+                  <strong>待机屏与 iPad 画廊主题</strong>
+                  <div className="seg-group">
+                    <button
+                      type="button"
+                      className={uiTheme === "obsidian_gold" ? "tab-active" : "tab-btn"}
+                      onClick={() => setUiTheme("obsidian_gold")}
+                    >
+                      暗夜黑金晚宴风
+                    </button>
+                    <button
+                      type="button"
+                      className={uiTheme === "ivory_gold" ? "tab-active" : "tab-btn"}
+                      onClick={() => setUiTheme("ivory_gold")}
+                    >
+                      象牙白金草坪风
+                    </button>
+                  </div>
+                </div>
+
+                <div className="v1-box" style={{ marginTop: 0 }}>
+                  <strong>影棚离线滤镜（自动应用于 300 DPI 成片）</strong>
+                  <div className="filter-pill-row">
+                    {photoFilters.map((flt) => (
+                      <button
+                        key={flt.id}
+                        type="button"
+                        className={`frame-col-tab ${photoFilter === flt.id ? "frame-col-tab-active" : ""}`}
+                        onClick={() => setPhotoFilter(flt.id)}
+                        title={flt.tagline}
+                      >
+                        {flt.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               {/* Optional Custom PNG Overlay Override */}
               <div className="v1-box">
                 <div className="v1-box-header">
@@ -764,7 +828,7 @@ export function SetupWizardPage() {
           </div>
 
           {/* Mini 16:9 Booth Idle Preview */}
-          <div className="mini-booth-card">
+          <div className="mini-booth-card" data-theme={uiTheme}>
             <div className="mini-booth-frame">
               <div className="mini-crest">{monogram || "A&B"}</div>
               <div className="mini-eyebrow">WELCOME TO THE CELEBRATION OF</div>

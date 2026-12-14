@@ -1996,6 +1996,95 @@ a {
   display: block;
 }
 
+/* =========================================================
+   DAYTIME IVORY & CHAMPAGNE GOLD THEME ([data-theme="ivory_gold"])
+   ========================================================= */
+[data-theme="ivory_gold"] {
+  --bg: #faf6ef;
+  --bg-deep: #f2ebe0;
+  --surface: rgba(255, 253, 249, 0.92);
+  --surface-solid: #fffdf9;
+  --surface-alt: #f4eee4;
+  --border: rgba(182, 145, 74, 0.28);
+  --border-strong: rgba(182, 145, 74, 0.58);
+  --text: #262018;
+  --muted: #766a59;
+  --gold: #b58d42;
+  --gold-light: #8d6929;
+  --ivory: #231c15;
+}
+
+.booth-root[data-theme="ivory_gold"] {
+  background:
+    radial-gradient(circle at 82% 18%, rgba(214, 183, 123, 0.22) 0%, transparent 40%),
+    radial-gradient(circle at 16% 84%, rgba(226, 200, 148, 0.2) 0%, transparent 45%),
+    radial-gradient(circle at 50% 44%, #fffdf8 0%, #f7f1e6 68%, #efe6d6 100%);
+  color: var(--text);
+}
+
+.booth-root[data-theme="ivory_gold"] .booth-title {
+  color: #241d15;
+  text-shadow: none;
+}
+
+.booth-root[data-theme="ivory_gold"] .booth-template-pill {
+  background: rgba(255, 252, 246, 0.85);
+  color: #5b4d3b;
+}
+
+.booth-root[data-theme="ivory_gold"] .preview-right {
+  background: rgba(255, 253, 249, 0.94);
+  box-shadow: 0 24px 60px rgba(82, 62, 32, 0.12);
+}
+
+.booth-root[data-theme="ivory_gold"] .copy-selector {
+  background: #f5efe5;
+}
+
+.booth-root[data-theme="ivory_gold"] .btn-secondary {
+  background: #f4eee4;
+  color: #2b231a;
+}
+
+.share-root[data-theme="ivory_gold"] {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(214, 183, 123, 0.16) 0%, transparent 45%),
+    #faf6ef;
+  color: #262018;
+}
+
+.share-root[data-theme="ivory_gold"] .share-header-center h1 {
+  color: #231c15;
+}
+
+.share-root[data-theme="ivory_gold"] .pill {
+  background: #fffdf9;
+  color: #3a3024;
+}
+
+.share-root[data-theme="ivory_gold"] .gallery-print-frame {
+  background: #ffffff;
+  box-shadow: 0 14px 32px rgba(72, 54, 28, 0.12);
+}
+
+.mini-booth-card[data-theme="ivory_gold"] {
+  background: radial-gradient(circle at 50% 45%, #fffdf8 0%, #efe6d6 100%);
+}
+
+.mini-booth-card[data-theme="ivory_gold"] .mini-title {
+  color: #241d15;
+}
+
+.mini-booth-card[data-theme="ivory_gold"] .mini-crest {
+  color: #9e7834;
+}
+
+.filter-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 960px) {
   .booth-preview,
   .modal-share,

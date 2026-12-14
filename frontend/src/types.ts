@@ -42,10 +42,25 @@ export interface FrameStyleItem {
   tagline: string;
 }
 
+export type UiTheme = "obsidian_gold" | "ivory_gold";
+export type PhotoFilterId =
+  | "natural"
+  | "vogue_bw"
+  | "warm_candle"
+  | "soft_bright"
+  | "vintage_film";
+
+export interface PhotoFilterPreset {
+  id: PhotoFilterId;
+  name: string;
+  tagline: string;
+}
+
 export interface FrameStylesResponse {
   total: number;
   collections: FrameCollectionItem[];
   styles: FrameStyleItem[];
+  filters: PhotoFilterPreset[];
 }
 
 export interface EventItem {
@@ -58,6 +73,8 @@ export interface EventItem {
   effective_album_dir?: string;
   active_template_id: string;
   frame_style_id: string;
+  ui_theme: UiTheme;
+  photo_filter: PhotoFilterId;
   is_active: boolean;
   countdown_seconds: number;
   max_copies: number;

@@ -162,6 +162,8 @@ class Database:
                     album_dir TEXT,
                     active_template_id TEXT NOT NULL REFERENCES templates(id),
                     frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold',
+                    ui_theme TEXT NOT NULL DEFAULT 'obsidian_gold',
+                    photo_filter TEXT NOT NULL DEFAULT 'natural',
                     is_active INTEGER NOT NULL DEFAULT 0,
                     countdown_seconds INTEGER NOT NULL DEFAULT 3,
                     max_copies INTEGER NOT NULL DEFAULT 4,
@@ -227,6 +229,14 @@ class Database:
                 (
                     "frame_style_id",
                     "ALTER TABLE events ADD COLUMN frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold'",
+                ),
+                (
+                    "ui_theme",
+                    "ALTER TABLE events ADD COLUMN ui_theme TEXT NOT NULL DEFAULT 'obsidian_gold'",
+                ),
+                (
+                    "photo_filter",
+                    "ALTER TABLE events ADD COLUMN photo_filter TEXT NOT NULL DEFAULT 'natural'",
                 ),
                 (
                     "auto_print_copies",

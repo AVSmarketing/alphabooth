@@ -174,8 +174,10 @@ export function BoothPage() {
   const lanBase = resolveLanBaseUrl(health);
   const downloadQrUrl = session ? `${lanBase}${session.download_url}` : "";
 
+  const uiTheme = health?.active_event.ui_theme ?? "obsidian_gold";
+
   return (
-    <div className="booth-root">
+    <div className="booth-root" data-theme={uiTheme}>
       {/* Hidden top-left 5-tap admin trigger */}
       <button
         type="button"

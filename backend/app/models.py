@@ -22,6 +22,8 @@ class EventCreateRequest(BaseModel):
     album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str = "4x6_grid3"
     frame_style_id: str = "vogue_obsidian_gold"
+    ui_theme: Literal["obsidian_gold", "ivory_gold"] = "obsidian_gold"
+    photo_filter: Literal["natural", "vogue_bw", "warm_candle", "soft_bright", "vintage_film"] = "natural"
     countdown_seconds: int = Field(default=3, ge=1, le=10)
     max_copies: int = Field(default=4, ge=1, le=10)
     auto_print_copies: int = Field(default=0, ge=0, le=4)
@@ -36,6 +38,8 @@ class EventUpdateRequest(BaseModel):
     album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str | None = None
     frame_style_id: str | None = None
+    ui_theme: Literal["obsidian_gold", "ivory_gold"] | None = None
+    photo_filter: Literal["natural", "vogue_bw", "warm_candle", "soft_bright", "vintage_film"] | None = None
     countdown_seconds: int | None = Field(default=None, ge=1, le=10)
     max_copies: int | None = Field(default=None, ge=1, le=10)
     auto_print_copies: int | None = Field(default=None, ge=0, le=4)

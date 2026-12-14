@@ -396,16 +396,17 @@ def test_36_luxury_frame_styles_and_multi_size_preview(tmp_path: Path) -> None:
         assert catalog["total"] == 36
         assert len(catalog["styles"]) == 36
         assert len(catalog["collections"]) == 6
+        assert len(catalog["filters"]) == 5
 
-        # Render live preview across multiple luxury styles & sizes with Chinese/English name & date
+        # Render live preview across multiple luxury styles, sizes & all 5 offline photo filters
         combos = [
-            ("vogue_obsidian_gold", "4x6_portrait", "Julian & Eleanor", "2026-12-20", "J&E"),
-            ("deco_gatsby_noir", "2x6_strip4", "Jason & Amy 婚礼晚宴", "2026-12-25", "J&A"),
-            ("oriental_crimson_gold", "4x6_grid4", "林先生 & 陈小姐喜宴", "2026-12-31", "L&C"),
-            ("botanical_olive_ivory", "4x6_single", "Chloe & Alex", "2026-12-18", "C&A"),
-            ("film_leica_bw", "4x6_grid3", "KLCC Gala", "2026-12-14", "KL"),
+            ("vogue_obsidian_gold", "4x6_portrait", "Julian & Eleanor", "2026-12-20", "J&E", "natural"),
+            ("deco_gatsby_noir", "2x6_strip4", "Jason & Amy 婚礼晚宴", "2026-12-25", "J&A", "warm_candle"),
+            ("oriental_crimson_gold", "4x6_grid4", "林先生 & 陈小姐喜宴", "2026-12-31", "L&C", "soft_bright"),
+            ("botanical_olive_ivory", "4x6_single", "Chloe & Alex", "2026-12-18", "C&A", "vintage_film"),
+            ("film_leica_bw", "4x6_grid3", "KLCC Gala", "2026-12-14", "KL", "vogue_bw"),
         ]
-        for style_id, tpl_id, name, date_str, mono in combos:
+        for style_id, tpl_id, name, date_str, mono, flt in combos:
             res = client.get(
                 "/api/frames/preview",
                 params={
@@ -414,9 +415,19 @@ def test_36_luxury_frame_styles_and_multi_size_preview(tmp_path: Path) -> None:
                     "name": name,
                     "date": date_str,
                     "monogram": mono,
+                    "photo_filter": flt,
                 },
             )
             assert res.status_code == 200
             assert res.headers["content-type"] == "image/jpeg"
             with Image.open(io.BytesIO(res.content)) as img:
                 assert img.width > 100 and img.height > 100
+
+        # Verify ui_theme & photo_filter persistence on event
+        upd = client.patch(
+            "/api/events/evt_default",
+            json={"ui_theme": "ivory_gold", "photo_filter": "soft_bright"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["ui_theme"] == "ivory_gold"
+        assert upd.json()["photo_filter"] == "soft_bright"
