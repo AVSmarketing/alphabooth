@@ -36,6 +36,7 @@ from app.hardware import (
 from app.models import (
     EventCreateRequest,
     EventUpdateRequest,
+    PathCheckRequest,
     PinVerifyRequest,
     PrintJobCreateRequest,
     SessionStartRequest,
@@ -62,13 +63,19 @@ def _serialize_template(row: Any) -> dict[str, Any]:
     return data
 
 
-def _serialize_event(row: Any) -> dict[str, Any]:
+def _serialize_event(row: Any, default_sessions_dir: Path | None = None) -> dict[str, Any]:
     data = dict(row)
     data["is_active"] = bool(data["is_active"])
     overlay_path = data.pop("overlay_path", None)
     data["overlay_url"] = (
         f"/api/events/{data['id']}/overlay" if overlay_path and Path(str(overlay_path)).exists() else None
     )
+    if not data.get("album_dir") and default_sessions_dir is not None:
+        data["effective_album_dir"] = str(default_sessions_dir)
+    else:
+        data["effective_album_dir"] = str(data.get("album_dir") or "")
+    if "session_count" in data and data["session_count"] is not None:
+        data["session_count"] = int(data["session_count"])
     return data
 
 
@@ -174,7 +181,7 @@ def create_app(
             ).fetchone()
             if tpl_row is None:
                 raise HTTPException(status_code=500, detail="Active template not found")
-            return _serialize_event(event_row), _serialize_template(tpl_row)
+            return _serialize_event(event_row, cfg.sessions_dir), _serialize_template(tpl_row)
 
     # ------------------------------------------------------------------
     # System health & admin PIN
@@ -234,6 +241,92 @@ def create_app(
     def verify_pin(payload: PinVerifyRequest) -> dict[str, bool]:
         return {"valid": payload.pin == cfg.admin_pin}
 
+    @app.post("/api/system/check-path")
+    def check_album_path(payload: PathCheckRequest) -> dict[str, Any]:
+        raw = payload.path.strip()
+        target = Path(raw).expanduser()
+        exists = target.exists()
+
+        # Walk up to nearest existing parent to check disk space and writability
+        probe = target
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+
+        writable = False
+        free_gb = 0.0
+        message = ""
+        try:
+            if probe.exists():
+                free_gb = get_disk_free_gb(probe)
+                writable = os.access(probe, os.W_OK)
+                if not writable:
+                    message = "目标目录无写入权限，请更换路径"
+                elif free_gb < cfg.disk_warning_gb:
+                    message = f"可用空间仅 {free_gb} GB（低于 {cfg.disk_warning_gb} GB 安全红线）"
+                else:
+                    message = (
+                        f"{free_gb} GB 可用 · 目录已存在且可写"
+                        if exists
+                        else f"{free_gb} GB 可用 · 启动时自动创建目录"
+                    )
+            else:
+                message = "磁盘卷或父目录不存在"
+        except OSError as exc:
+            message = f"无法检测路径: {exc}"
+
+        return {
+            "path": str(target),
+            "exists": exists,
+            "writable": writable,
+            "free_gb": free_gb,
+            "low_disk_warning": free_gb < cfg.disk_warning_gb,
+            "message": message,
+        }
+
+    @app.post("/api/hardware/test-shot")
+    async def hardware_test_shot() -> dict[str, Any]:
+        test_path = cfg.data_dir / "preflight_test_shot.jpg"
+        await asyncio.to_thread(cam.capture_to_file, test_path, 1)
+        return {
+            "ok": True,
+            "image_url": f"/api/hardware/test-shot/image?t={uuid.uuid4().hex[:8]}",
+            "camera": cam.get_status().to_dict(),
+        }
+
+    @app.get("/api/hardware/test-shot/image")
+    def get_hardware_test_shot() -> FileResponse:
+        test_path = cfg.data_dir / "preflight_test_shot.jpg"
+        if not test_path.exists():
+            raise HTTPException(status_code=404, detail="No test shot captured yet")
+        return FileResponse(
+            test_path,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/hardware/test-print")
+    async def hardware_test_print() -> dict[str, Any]:
+        active_event, active_tpl = _get_active_event_and_template()
+        test_raw = cfg.data_dir / "preflight_test_raw.jpg"
+        test_dir = cfg.data_dir / "preflight_print"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(cam.capture_to_file, test_raw, 1)
+        comp_path, _ = await asyncio.to_thread(
+            compose_session_images,
+            [test_raw],
+            active_tpl,
+            test_dir,
+            str(active_event["name"]),
+            None,
+        )
+        profile = str(active_tpl["paper_size"])
+        await asyncio.to_thread(prt.print_image, comp_path, profile, 1)
+        return {
+            "ok": True,
+            "printer_profile": profile,
+            "printer": prt.get_status().to_dict(),
+        }
+
     # ------------------------------------------------------------------
     # Templates & Events
     # ------------------------------------------------------------------
@@ -246,13 +339,27 @@ def create_app(
     @app.get("/api/events")
     def list_events() -> list[dict[str, Any]]:
         with db.connect() as conn:
-            rows = conn.execute("SELECT * FROM events ORDER BY is_active DESC, created_at DESC").fetchall()
-        return [_serialize_event(r) for r in rows]
+            rows = conn.execute(
+                """
+                SELECT e.*,
+                       (SELECT COUNT(*) FROM sessions s WHERE s.event_id = e.id AND s.status = 'ready')
+                       AS session_count
+                FROM events e
+                ORDER BY e.is_active DESC, e.created_at DESC
+                """
+            ).fetchall()
+        return [_serialize_event(r, cfg.sessions_dir) for r in rows]
 
     @app.post("/api/events")
     async def create_event(payload: EventCreateRequest) -> dict[str, Any]:
         event_id = f"evt_{uuid.uuid4().hex[:8]}"
         now = utc_now_iso()
+        event_date = payload.event_date.strip() or now[:10]
+        monogram = (payload.monogram.strip() or "A&B").upper()
+        album_dir_clean = payload.album_dir.strip() if payload.album_dir else None
+        if album_dir_clean == "":
+            album_dir_clean = None
+
         with db.connect() as conn:
             tpl = conn.execute(
                 "SELECT id FROM templates WHERE id = ?", (payload.active_template_id,)
@@ -264,24 +371,31 @@ def create_app(
             conn.execute(
                 """
                 INSERT INTO events (
-                    id, name, slug, active_template_id, is_active,
-                    countdown_seconds, max_copies, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, name, slug, event_date, monogram, album_dir,
+                    active_template_id, is_active, countdown_seconds,
+                    max_copies, auto_print_copies, auto_reset_seconds, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
                     payload.name.strip(),
                     _slugify(payload.name),
+                    event_date,
+                    monogram,
+                    album_dir_clean,
                     payload.active_template_id,
                     1 if payload.activate else 0,
                     payload.countdown_seconds,
                     payload.max_copies,
+                    payload.auto_print_copies,
+                    payload.auto_reset_seconds,
                     now,
                 ),
             )
             row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
 
-        result = _serialize_event(row)
+        result = _serialize_event(row, cfg.sessions_dir)
+        result["session_count"] = 0
         if payload.activate:
             await ws_hub.broadcast("event_updated", result)
         return result
@@ -294,6 +408,21 @@ def create_app(
                 raise HTTPException(status_code=404, detail="Event not found")
 
             new_name = payload.name.strip() if payload.name is not None else existing["name"]
+            new_date = (
+                payload.event_date.strip()
+                if payload.event_date is not None
+                else existing["event_date"]
+            )
+            new_monogram = (
+                (payload.monogram.strip() or "A&B").upper()
+                if payload.monogram is not None
+                else existing["monogram"]
+            )
+            if payload.album_dir is not None:
+                new_album_dir = payload.album_dir.strip() or None
+            else:
+                new_album_dir = existing["album_dir"]
+
             new_tpl = (
                 payload.active_template_id
                 if payload.active_template_id is not None
@@ -312,18 +441,41 @@ def create_app(
             new_max_copies = (
                 payload.max_copies if payload.max_copies is not None else existing["max_copies"]
             )
+            new_auto_print = (
+                payload.auto_print_copies
+                if payload.auto_print_copies is not None
+                else existing["auto_print_copies"]
+            )
+            new_auto_reset = (
+                payload.auto_reset_seconds
+                if payload.auto_reset_seconds is not None
+                else existing["auto_reset_seconds"]
+            )
 
             conn.execute(
                 """
                 UPDATE events
-                SET name = ?, active_template_id = ?, countdown_seconds = ?, max_copies = ?
+                SET name = ?, event_date = ?, monogram = ?, album_dir = ?,
+                    active_template_id = ?, countdown_seconds = ?, max_copies = ?,
+                    auto_print_copies = ?, auto_reset_seconds = ?
                 WHERE id = ?
                 """,
-                (new_name, new_tpl, new_countdown, new_max_copies, event_id),
+                (
+                    new_name,
+                    new_date,
+                    new_monogram,
+                    new_album_dir,
+                    new_tpl,
+                    new_countdown,
+                    new_max_copies,
+                    new_auto_print,
+                    new_auto_reset,
+                    event_id,
+                ),
             )
             row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
 
-        result = _serialize_event(row)
+        result = _serialize_event(row, cfg.sessions_dir)
         if result["is_active"]:
             await ws_hub.broadcast("event_updated", result)
         return result
@@ -337,7 +489,7 @@ def create_app(
             conn.execute("UPDATE events SET is_active = 0")
             conn.execute("UPDATE events SET is_active = 1 WHERE id = ?", (event_id,))
             row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
-        result = _serialize_event(row)
+        result = _serialize_event(row, cfg.sessions_dir)
         await ws_hub.broadcast("event_updated", result)
         return result
 
@@ -560,6 +712,12 @@ def create_app(
         result["template"] = _serialize_template(tpl)
         return result
 
+    def _session_output_dir(evt_row: Any, session_id: str) -> Path:
+        if evt_row is not None and evt_row["album_dir"]:
+            base = Path(str(evt_row["album_dir"])).expanduser()
+            return base / session_id
+        return cfg.sessions_dir / session_id
+
     @app.post("/api/sessions/{session_id}/capture")
     async def capture_shot(session_id: str) -> dict[str, Any]:
         with db.connect() as conn:
@@ -569,10 +727,13 @@ def create_app(
             tpl = conn.execute(
                 "SELECT * FROM templates WHERE id = ?", (row["template_id"],)
             ).fetchone()
+            evt_row = conn.execute(
+                "SELECT * FROM events WHERE id = ?", (row["event_id"],)
+            ).fetchone()
             raw_files: list[str] = json.loads(row["raw_files_json"] or "[]")
 
         shot_number = len(raw_files) + 1
-        session_dir = cfg.sessions_dir / session_id
+        session_dir = _session_output_dir(evt_row, session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         target_path = session_dir / f"raw_{shot_number:02d}.jpg"
 
@@ -611,7 +772,7 @@ def create_app(
                 "UPDATE sessions SET status = 'compositing' WHERE id = ?", (session_id,)
             )
 
-        session_dir = cfg.sessions_dir / session_id
+        session_dir = _session_output_dir(evt_row, session_id)
         overlay_path = (
             Path(str(evt_row["overlay_path"]))
             if evt_row and evt_row["overlay_path"]
@@ -631,6 +792,8 @@ def create_app(
                 conn.execute("UPDATE sessions SET status = 'failed' WHERE id = ?", (session_id,))
             raise HTTPException(status_code=500, detail=f"Compositing failed: {exc}") from exc
 
+        auto_print_job: dict[str, Any] | None = None
+        auto_copies = int(evt_row["auto_print_copies"]) if evt_row else 0
         with db.connect() as conn:
             conn.execute(
                 """
@@ -644,10 +807,31 @@ def create_app(
                 "SELECT * FROM sessions WHERE id = ?", (session_id,)
             ).fetchone()
 
+            if auto_copies > 0:
+                job_id = f"prt_{uuid.uuid4().hex[:10]}"
+                now = utc_now_iso()
+                printer_profile = str(tpl_row["paper_size"]) if tpl_row else "4x6"
+                conn.execute(
+                    """
+                    INSERT INTO print_jobs (
+                        id, session_id, printer_profile, copies, status,
+                        error_message, attempts, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'queued', NULL, 0, ?, ?)
+                    """,
+                    (job_id, session_id, printer_profile, auto_copies, now, now),
+                )
+                job_row = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+                if job_row is not None:
+                    auto_print_job = dict(job_row)
+
         serialized = _serialize_session(updated_row)
         serialized["template_name"] = str(tpl_row["name"]) if tpl_row else ""
         serialized["paper_size"] = str(tpl_row["paper_size"]) if tpl_row else "4x6"
+        serialized["auto_print_job"] = auto_print_job
         await ws_hub.broadcast("session_ready", serialized)
+        if auto_print_job is not None:
+            await ws_hub.broadcast("print_job_updated", auto_print_job)
+            print_worker.notify()
         return serialized
 
     @app.get("/api/sessions")
@@ -1044,10 +1228,14 @@ def create_app(
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/launcher", include_in_schema=False)
+    @app.get("/setup", include_in_schema=False)
+    @app.get("/setup/{event_id}", include_in_schema=False)
     @app.get("/booth", include_in_schema=False)
     @app.get("/share", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
-    def serve_spa() -> Any:
+    def serve_spa(event_id: str | None = None) -> Any:
+        _ = event_id
         index_file = dist_dir / "index.html"
         if index_file.exists():
             return FileResponse(index_file)

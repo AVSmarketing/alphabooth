@@ -124,10 +124,15 @@ class Database:
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     slug TEXT NOT NULL UNIQUE,
+                    event_date TEXT NOT NULL DEFAULT '',
+                    monogram TEXT NOT NULL DEFAULT 'A&B',
+                    album_dir TEXT,
                     active_template_id TEXT NOT NULL REFERENCES templates(id),
                     is_active INTEGER NOT NULL DEFAULT 0,
                     countdown_seconds INTEGER NOT NULL DEFAULT 3,
                     max_copies INTEGER NOT NULL DEFAULT 4,
+                    auto_print_copies INTEGER NOT NULL DEFAULT 0,
+                    auto_reset_seconds INTEGER NOT NULL DEFAULT 30,
                     overlay_path TEXT,
                     created_at TEXT NOT NULL
                 );
@@ -180,11 +185,27 @@ class Database:
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(events)").fetchall()
             }
-            if "overlay_path" not in cols:
-                conn.execute("ALTER TABLE events ADD COLUMN overlay_path TEXT")
+            migrations = [
+                ("overlay_path", "ALTER TABLE events ADD COLUMN overlay_path TEXT"),
+                ("event_date", "ALTER TABLE events ADD COLUMN event_date TEXT NOT NULL DEFAULT ''"),
+                ("monogram", "ALTER TABLE events ADD COLUMN monogram TEXT NOT NULL DEFAULT 'A&B'"),
+                ("album_dir", "ALTER TABLE events ADD COLUMN album_dir TEXT"),
+                (
+                    "auto_print_copies",
+                    "ALTER TABLE events ADD COLUMN auto_print_copies INTEGER NOT NULL DEFAULT 0",
+                ),
+                (
+                    "auto_reset_seconds",
+                    "ALTER TABLE events ADD COLUMN auto_reset_seconds INTEGER NOT NULL DEFAULT 30",
+                ),
+            ]
+            for col_name, ddl in migrations:
+                if col_name not in cols:
+                    conn.execute(ddl)
 
     def _seed_defaults(self) -> None:
         now = utc_now_iso()
+        today_str = now[:10]
         with self.connect() as conn:
             for tpl in BUILTIN_TEMPLATES:
                 conn.execute(
@@ -216,14 +237,17 @@ class Database:
                 conn.execute(
                     """
                     INSERT INTO events (
-                        id, name, slug, active_template_id, is_active,
-                        countdown_seconds, max_copies, created_at
-                    ) VALUES (?, ?, ?, ?, 1, 3, 4, ?)
+                        id, name, slug, event_date, monogram, album_dir,
+                        active_template_id, is_active, countdown_seconds,
+                        max_copies, auto_print_copies, auto_reset_seconds, created_at
+                    ) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, 3, 4, 0, 30, ?)
                     """,
                     (
                         "evt_default",
                         "AlphaBooth 婚礼与活动演示",
                         "default-event",
+                        today_str,
+                        "A&B",
                         "4x6_grid3",
                         now,
                     ),

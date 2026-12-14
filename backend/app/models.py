@@ -11,19 +11,33 @@ class PinVerifyRequest(BaseModel):
     pin: str = Field(min_length=1, max_length=16)
 
 
+class PathCheckRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+
+
 class EventCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    event_date: str = Field(default="", max_length=32)
+    monogram: str = Field(default="A&B", max_length=12)
+    album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str = "4x6_grid3"
     countdown_seconds: int = Field(default=3, ge=1, le=10)
     max_copies: int = Field(default=4, ge=1, le=10)
+    auto_print_copies: int = Field(default=0, ge=0, le=4)
+    auto_reset_seconds: int = Field(default=30, ge=5, le=120)
     activate: bool = True
 
 
 class EventUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
+    event_date: str | None = Field(default=None, max_length=32)
+    monogram: str | None = Field(default=None, max_length=12)
+    album_dir: str | None = Field(default=None, max_length=500)
     active_template_id: str | None = None
     countdown_seconds: int | None = Field(default=None, ge=1, le=10)
     max_copies: int | None = Field(default=None, ge=1, le=10)
+    auto_print_copies: int | None = Field(default=None, ge=0, le=4)
+    auto_reset_seconds: int | None = Field(default=None, ge=5, le=120)
 
 
 class SessionStartRequest(BaseModel):

@@ -327,3 +327,63 @@ def test_share_queue_smtp_flush_and_retry(tmp_path: Path) -> None:
         assert target_after["status"] == "sent"
         assert len(sent_records) == 1
         assert sent_records[0][0] == "guest@example.com"
+
+
+def test_setup_wizard_custom_album_dir_auto_print_and_preflight(tmp_path: Path) -> None:
+    custom_album = tmp_path / "Wedding_Albums" / "2026-12-20_Julian_Eleanor"
+    mock_printer = MockPrinterProvider(print_delay_seconds=0.05, initial_media_remaining=500)
+    app = create_app(settings=_make_settings(tmp_path), printer=mock_printer)
+
+    with TestClient(app) as client:
+        # 1) Path check endpoint
+        chk = client.post("/api/system/check-path", json={"path": str(custom_album)})
+        assert chk.status_code == 200
+        chk_body = chk.json()
+        assert chk_body["writable"] is True
+        assert chk_body["free_gb"] > 0
+
+        # 2) Create event with date, monogram, custom album_dir, auto_print_copies=1
+        ev = client.post(
+            "/api/events",
+            json={
+                "name": "Julian & Eleanor Wedding Gala",
+                "event_date": "2026-12-20",
+                "monogram": "J&E",
+                "album_dir": str(custom_album),
+                "active_template_id": "4x6_single",
+                "countdown_seconds": 3,
+                "max_copies": 4,
+                "auto_print_copies": 1,
+                "auto_reset_seconds": 15,
+                "activate": True,
+            },
+        )
+        assert ev.status_code == 200
+        ev_body = ev.json()
+        assert ev_body["monogram"] == "J&E"
+        assert ev_body["event_date"] == "2026-12-20"
+        assert ev_body["effective_album_dir"] == str(custom_album)
+
+        # 3) Capture & finalize -> files land inside custom_album AND auto-print executes
+        sid = client.post("/api/sessions/start").json()["id"]
+        client.post(f"/api/sessions/{sid}/capture")
+        fin = client.post(f"/api/sessions/{sid}/finalize")
+        assert fin.status_code == 200
+        fin_body = fin.json()
+        assert fin_body["auto_print_job"] is not None
+        assert (custom_album / sid / "raw_01.jpg").exists()
+        assert (custom_album / sid / "composite_300dpi.jpg").exists()
+        assert (custom_album / sid / "thumb_600px.jpg").exists()
+
+        _wait_for_print_status(client, fin_body["auto_print_job"]["id"], "completed")
+        assert mock_printer.get_status().media_remaining == 499
+
+        # 4) Pre-flight hardware test-shot & test-print
+        ts = client.post("/api/hardware/test-shot")
+        assert ts.status_code == 200 and ts.json()["ok"] is True
+        ts_img = client.get("/api/hardware/test-shot/image")
+        assert ts_img.status_code == 200 and ts_img.headers["content-type"] == "image/jpeg"
+
+        tp = client.post("/api/hardware/test-print")
+        assert tp.status_code == 200 and tp.json()["ok"] is True
+        assert mock_printer.get_status().media_remaining == 498

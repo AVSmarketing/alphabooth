@@ -26,12 +26,28 @@ export interface EventItem {
   id: string;
   name: string;
   slug: string;
+  event_date: string;
+  monogram: string;
+  album_dir: string | null;
+  effective_album_dir?: string;
   active_template_id: string;
   is_active: boolean;
   countdown_seconds: number;
   max_copies: number;
+  auto_print_copies: number;
+  auto_reset_seconds: number;
   overlay_url: string | null;
+  session_count?: number;
   created_at: string;
+}
+
+export interface PathCheckResponse {
+  path: string;
+  exists: boolean;
+  writable: boolean;
+  free_gb: number;
+  low_disk_warning: boolean;
+  message: string;
 }
 
 export interface SessionItem {
@@ -47,6 +63,7 @@ export interface SessionItem {
   download_url: string;
   created_at: string;
   template?: TemplateItem;
+  auto_print_job?: PrintJobItem | null;
 }
 
 export interface PrintJobItem {

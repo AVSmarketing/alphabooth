@@ -1,6 +1,7 @@
 import type {
   EventItem,
   HealthResponse,
+  PathCheckResponse,
   PrintJobItem,
   SessionItem,
   ShareItem,
@@ -30,13 +31,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ pin }),
     }),
+  checkAlbumPath: (path: string) =>
+    requestJson<PathCheckResponse>("/api/system/check-path", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  hardwareTestShot: () =>
+    requestJson<{ ok: boolean; image_url: string }>("/api/hardware/test-shot", {
+      method: "POST",
+    }),
+  hardwareTestPrint: () =>
+    requestJson<{ ok: boolean; printer_profile: string }>("/api/hardware/test-print", {
+      method: "POST",
+    }),
   listTemplates: () => requestJson<TemplateItem[]>("/api/templates"),
   listEvents: () => requestJson<EventItem[]>("/api/events"),
   createEvent: (payload: {
     name: string;
+    event_date?: string;
+    monogram?: string;
+    album_dir?: string | null;
     active_template_id: string;
     countdown_seconds: number;
     max_copies: number;
+    auto_print_copies?: number;
+    auto_reset_seconds?: number;
     activate: boolean;
   }) =>
     requestJson<EventItem>("/api/events", {
@@ -47,9 +66,14 @@ export const api = {
     eventId: string,
     payload: Partial<{
       name: string;
+      event_date: string;
+      monogram: string;
+      album_dir: string | null;
       active_template_id: string;
       countdown_seconds: number;
       max_copies: number;
+      auto_print_copies: number;
+      auto_reset_seconds: number;
     }>,
   ) =>
     requestJson<EventItem>(`/api/events/${eventId}`, {

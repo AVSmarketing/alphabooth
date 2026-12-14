@@ -198,11 +198,17 @@ export function AdminPage() {
           </p>
         </div>
         <div className="admin-nav">
+          <Link to="/launcher" className="btn-secondary">
+            活动大厅 (/launcher)
+          </Link>
+          <Link to="/setup" className="btn-secondary">
+            + 新建活动向导
+          </Link>
           <Link to="/booth" className="btn-secondary">
-            返回拍摄端 (/booth)
+            拍摄端 (/booth)
           </Link>
           <Link to="/share" className="btn-secondary">
-            打开分享台 (/share)
+            分享台 (/share)
           </Link>
           <button type="button" className="btn-primary" onClick={() => void refreshAll()}>
             刷新状态

@@ -56,6 +56,8 @@ export function BoothPage() {
     return disconnect;
   }, [loadHealth]);
 
+  const defaultAutoReset = health?.active_event.auto_reset_seconds ?? 30;
+
   const resetToIdle = useCallback(() => {
     setStage("idle");
     setSession(null);
@@ -63,13 +65,13 @@ export function BoothPage() {
     setCopies(1);
     setCountdown(null);
     setErrorMsg(null);
-    setAutoResetSec(30);
-  }, []);
+    setAutoResetSec(defaultAutoReset);
+  }, [defaultAutoReset]);
 
-  // 30-second auto-return timer on preview stage
+  // Auto-return timer on preview stage
   useEffect(() => {
     if (stage !== "preview") return;
-    setAutoResetSec(30);
+    setAutoResetSec(defaultAutoReset);
     const timer = window.setInterval(() => {
       setAutoResetSec((prev) => {
         if (prev <= 1) {
@@ -81,7 +83,7 @@ export function BoothPage() {
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [stage, resetToIdle]);
+  }, [stage, defaultAutoReset, resetToIdle]);
 
   const handleSecretCornerTap = () => {
     const now = Date.now();
@@ -144,7 +146,7 @@ export function BoothPage() {
       const finalized = await api.finalizeSession(started.id);
       setSession(finalized);
       setCopies(1);
-      setPrintJob(null);
+      setPrintJob(finalized.auto_print_job ?? null);
       setStage("preview");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "拍摄过程出错，请重试");
@@ -156,7 +158,7 @@ export function BoothPage() {
     if (!session || printingBusy) return;
     setPrintingBusy(true);
     setErrorMsg(null);
-    setAutoResetSec(30);
+    setAutoResetSec(defaultAutoReset);
     try {
       const job = await api.createPrintJob(session.id, copies);
       setPrintJob(job);
@@ -168,6 +170,7 @@ export function BoothPage() {
   };
 
   const maxCopies = health?.active_event.max_copies ?? 4;
+  const monogram = health?.active_event.monogram || "A&B";
   const lanBase = resolveLanBaseUrl(health);
   const downloadQrUrl = session ? `${lanBase}${session.download_url}` : "";
 
@@ -188,9 +191,13 @@ export function BoothPage() {
           <div className="booth-frame-outer" />
           <div className="booth-frame-inner" />
 
+          <AtelierCrest label={monogram} />
           <div className="booth-eyebrow">ALPHABOOTH &nbsp;•&nbsp; ATELIER EDITION</div>
 
           <h1 className="booth-title">{health?.active_event.name ?? "Wedding Gala & Celebration"}</h1>
+          {health?.active_event.event_date && (
+            <div className="booth-date-line">{health.active_event.event_date}</div>
+          )}
 
           <BotanicalDivider />
 
@@ -268,7 +275,7 @@ export function BoothPage() {
 
           <div className="preview-right">
             <div className="preview-heading-block">
-              <AtelierCrest label="A&B" />
+              <AtelierCrest label={monogram} />
               <h2>拍摄完成</h2>
               <div className="preview-sub-eyebrow">PREVIEW &amp; PRINT STATION</div>
             </div>
