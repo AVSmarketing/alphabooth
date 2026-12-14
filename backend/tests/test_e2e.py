@@ -522,3 +522,51 @@ def test_event_bgm_upload_stream_delete_and_slideshow_interval(tmp_path: Path) -
         assert removed.json()["bgm_url"] is None
         assert client.get("/api/events/evt_default/bgm").status_code == 404
 
+
+def test_analytics_summary_and_csv_report(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # Capture 2 sessions, print 2 copies on the first, and add 1 email share
+        s1 = client.post("/api/sessions/start", json={"template_id": "4x6_single"}).json()["id"]
+        client.post(f"/api/sessions/{s1}/capture")
+        client.post(f"/api/sessions/{s1}/finalize")
+
+        s2 = client.post("/api/sessions/start", json={"template_id": "4x6_grid3"}).json()["id"]
+        for _ in range(3):
+            client.post(f"/api/sessions/{s2}/capture")
+        client.post(f"/api/sessions/{s2}/finalize")
+
+        job = client.post("/api/print-jobs", json={"session_id": s1, "copies": 2}).json()
+        # Wait briefly for mock printer to complete
+        deadline = time.time() + 4.0
+        while time.time() < deadline:
+            jobs = client.get("/api/print-jobs").json()
+            cur = next((j for j in jobs if j["id"] == job["id"]), None)
+            if cur and cur["status"] == "completed":
+                break
+            time.sleep(0.05)
+
+        client.post(
+            "/api/shares",
+            json={"session_id": s1, "channel": "email", "recipient": "vip@wedding.local"},
+        )
+
+        res = client.get("/api/analytics/summary")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["kpis"]["total_sessions"] == 2
+        assert data["kpis"]["gif_sessions"] >= 1
+        assert data["kpis"]["total_printed_copies"] == 2
+        assert data["kpis"]["share_total"] == 1
+        assert data["kpis"]["unique_recipients"] == 1
+        assert len(data["template_breakdown"]) == 2
+        assert len(data["hourly_activity"]) >= 1
+
+        csv_res = client.get("/api/analytics/report.csv")
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers["content-type"]
+        text = csv_res.content.decode("utf-8-sig")
+        assert "Total Photo Sessions,2" in text
+        assert "Total Printed Copies,2" in text
+
+

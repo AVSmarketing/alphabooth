@@ -852,6 +852,232 @@ def create_app(
         )
 
     # ------------------------------------------------------------------
+    # Brand & Event Analytics Dashboard + CSV Report Export
+    # ------------------------------------------------------------------
+    def _compute_analytics_summary(event_id: str | None) -> dict[str, Any]:
+        with db.connect() as conn:
+            scope_event: dict[str, Any] | None = None
+            if event_id == "all":
+                target_event_id: str | None = None
+            elif event_id:
+                ev_row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+                if ev_row is None:
+                    raise HTTPException(status_code=404, detail="Event not found")
+                scope_event = _serialize_event(ev_row, cfg.sessions_dir)
+                target_event_id = str(ev_row["id"])
+            else:
+                active_evt, _ = _get_active_event_and_template()
+                scope_event = active_evt
+                target_event_id = str(active_evt["id"])
+
+            if target_event_id is not None:
+                session_rows = conn.execute(
+                    """
+                    SELECT s.id, s.event_id, s.template_id, s.status, s.gif_path, s.created_at,
+                           t.name AS template_name, t.paper_size AS paper_size
+                    FROM sessions s
+                    LEFT JOIN templates t ON t.id = s.template_id
+                    WHERE s.event_id = ? AND s.status = 'ready'
+                    ORDER BY s.created_at DESC
+                    """,
+                    (target_event_id,),
+                ).fetchall()
+                print_rows = conn.execute(
+                    """
+                    SELECT pj.id, pj.session_id, pj.printer_profile, pj.copies, pj.status, pj.created_at
+                    FROM print_jobs pj
+                    JOIN sessions s ON s.id = pj.session_id
+                    WHERE s.event_id = ?
+                    ORDER BY pj.created_at DESC
+                    """,
+                    (target_event_id,),
+                ).fetchall()
+                share_rows = conn.execute(
+                    """
+                    SELECT sq.id, sq.session_id, sq.channel, sq.recipient, sq.status, sq.created_at
+                    FROM share_queue sq
+                    JOIN sessions s ON s.id = sq.session_id
+                    WHERE s.event_id = ?
+                    ORDER BY sq.created_at DESC
+                    """,
+                    (target_event_id,),
+                ).fetchall()
+            else:
+                session_rows = conn.execute(
+                    """
+                    SELECT s.id, s.event_id, s.template_id, s.status, s.gif_path, s.created_at,
+                           t.name AS template_name, t.paper_size AS paper_size
+                    FROM sessions s
+                    LEFT JOIN templates t ON t.id = s.template_id
+                    WHERE s.status = 'ready'
+                    ORDER BY s.created_at DESC
+                    """
+                ).fetchall()
+                print_rows = conn.execute(
+                    """
+                    SELECT id, session_id, printer_profile, copies, status, created_at
+                    FROM print_jobs
+                    ORDER BY created_at DESC
+                    """
+                ).fetchall()
+                share_rows = conn.execute(
+                    """
+                    SELECT id, session_id, channel, recipient, status, created_at
+                    FROM share_queue
+                    ORDER BY created_at DESC
+                    """
+                ).fetchall()
+
+        total_sessions = len(session_rows)
+        gif_sessions = sum(1 for r in session_rows if r["gif_path"])
+
+        total_print_jobs = len(print_rows)
+        completed_jobs = [r for r in print_rows if r["status"] == "completed"]
+        failed_jobs = [r for r in print_rows if r["status"] == "failed"]
+        cancelled_jobs = [r for r in print_rows if r["status"] == "cancelled"]
+        queued_jobs = [r for r in print_rows if r["status"] in ("queued", "printing")]
+        total_printed_copies = sum(int(r["copies"]) for r in completed_jobs)
+        finished_count = len(completed_jobs) + len(failed_jobs)
+        print_success_rate = (
+            round(len(completed_jobs) / finished_count * 100, 1) if finished_count > 0 else 100.0
+        )
+
+        share_total = len(share_rows)
+        share_email_count = sum(1 for r in share_rows if r["channel"] == "email")
+        share_whatsapp_count = sum(1 for r in share_rows if r["channel"] == "whatsapp")
+        share_sent_count = sum(1 for r in share_rows if r["status"] == "sent")
+        unique_recipients = len({str(r["recipient"]).strip().lower() for r in share_rows if r["recipient"]})
+
+        # Template popularity breakdown
+        tpl_counts: dict[str, dict[str, Any]] = {}
+        for r in session_rows:
+            tid = str(r["template_id"])
+            if tid not in tpl_counts:
+                tpl_counts[tid] = {
+                    "template_id": tid,
+                    "template_name": str(r["template_name"] or tid),
+                    "paper_size": str(r["paper_size"] or "4x6"),
+                    "count": 0,
+                }
+            tpl_counts[tid]["count"] += 1
+
+        template_breakdown = sorted(
+            tpl_counts.values(),
+            key=lambda x: (-int(x["count"]), str(x["template_id"])),
+        )
+        for item in template_breakdown:
+            item["share_pct"] = (
+                round(int(item["count"]) / total_sessions * 100, 1) if total_sessions > 0 else 0.0
+            )
+
+        # Hourly activity buckets (HH:00)
+        hourly_map: dict[str, dict[str, Any]] = {}
+        for r in session_rows:
+            ts = str(r["created_at"] or "")
+            hour_key = f"{ts[11:13]}:00" if len(ts) >= 13 else "00:00"
+            if hour_key not in hourly_map:
+                hourly_map[hour_key] = {"hour": hour_key, "sessions": 0, "prints": 0}
+            hourly_map[hour_key]["sessions"] += 1
+        for r in completed_jobs:
+            ts = str(r["created_at"] or "")
+            hour_key = f"{ts[11:13]}:00" if len(ts) >= 13 else "00:00"
+            if hour_key not in hourly_map:
+                hourly_map[hour_key] = {"hour": hour_key, "sessions": 0, "prints": 0}
+            hourly_map[hour_key]["prints"] += int(r["copies"])
+        hourly_activity = sorted(hourly_map.values(), key=lambda x: str(x["hour"]))
+
+        peak_hour = (
+            max(hourly_activity, key=lambda x: int(x["sessions"]))["hour"]
+            if hourly_activity
+            else "--"
+        )
+
+        # Estimated guest reach (avg ~2.4 guests per group photo + digital shares)
+        estimated_guests = int(round(total_sessions * 2.4))
+
+        return {
+            "scope": "all" if target_event_id is None else "event",
+            "event": scope_event,
+            "generated_at": utc_now_iso(),
+            "kpis": {
+                "total_sessions": total_sessions,
+                "gif_sessions": gif_sessions,
+                "gif_rate_pct": round(gif_sessions / total_sessions * 100, 1) if total_sessions else 0.0,
+                "total_print_jobs": total_print_jobs,
+                "total_printed_copies": total_printed_copies,
+                "print_success_rate_pct": print_success_rate,
+                "share_total": share_total,
+                "share_email_count": share_email_count,
+                "share_whatsapp_count": share_whatsapp_count,
+                "share_sent_count": share_sent_count,
+                "unique_recipients": unique_recipients,
+                "estimated_guests": estimated_guests,
+                "peak_hour": peak_hour,
+            },
+            "print_status": {
+                "completed": len(completed_jobs),
+                "failed": len(failed_jobs),
+                "cancelled": len(cancelled_jobs),
+                "queued": len(queued_jobs),
+            },
+            "template_breakdown": template_breakdown,
+            "hourly_activity": hourly_activity,
+        }
+
+    @app.get("/api/analytics/summary")
+    def get_analytics_summary(event_id: str | None = Query(default=None)) -> dict[str, Any]:
+        return _compute_analytics_summary(event_id)
+
+    @app.get("/api/analytics/report.csv")
+    def export_analytics_csv(event_id: str | None = Query(default=None)) -> Response:
+        summary = _compute_analytics_summary(event_id)
+        kpis = summary["kpis"]
+        evt_name = summary["event"]["name"] if summary["event"] else "All Events"
+        slug = summary["event"]["slug"] if summary["event"] else "all-events"
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["AlphaBooth Commercial Event Analytics Report"])
+        writer.writerow(["Event", evt_name])
+        writer.writerow(["Generated At (UTC)", summary["generated_at"]])
+        writer.writerow([])
+        writer.writerow(["Metric", "Value"])
+        writer.writerow(["Total Photo Sessions", kpis["total_sessions"]])
+        writer.writerow(["Boomerang GIF Sessions", kpis["gif_sessions"]])
+        writer.writerow(["Total Printed Copies", kpis["total_printed_copies"]])
+        writer.writerow(["Print Success Rate (%)", kpis["print_success_rate_pct"]])
+        writer.writerow(["Total Digital Shares", kpis["share_total"]])
+        writer.writerow(["Email Shares", kpis["share_email_count"]])
+        writer.writerow(["WhatsApp Shares", kpis["share_whatsapp_count"]])
+        writer.writerow(["Unique Recipients", kpis["unique_recipients"]])
+        writer.writerow(["Estimated Guests Reached", kpis["estimated_guests"]])
+        writer.writerow(["Peak Hour", kpis["peak_hour"]])
+        writer.writerow([])
+        writer.writerow(["Template ID", "Template Name", "Paper Size", "Sessions", "Share (%)"])
+        for tpl in summary["template_breakdown"]:
+            writer.writerow([
+                tpl["template_id"],
+                tpl["template_name"],
+                tpl["paper_size"],
+                tpl["count"],
+                tpl["share_pct"],
+            ])
+        writer.writerow([])
+        writer.writerow(["Hour", "Sessions", "Printed Copies"])
+        for row in summary["hourly_activity"]:
+            writer.writerow([row["hour"], row["sessions"], row["prints"]])
+
+        csv_bytes = buf.getvalue().encode("utf-8-sig")
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="alphabooth_{slug}_report.csv"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    # ------------------------------------------------------------------
     # Camera LiveView (MJPEG)
     # ------------------------------------------------------------------
     @app.get("/api/camera/liveview")
@@ -1540,6 +1766,7 @@ def create_app(
     @app.get("/booth", include_in_schema=False)
     @app.get("/share", include_in_schema=False)
     @app.get("/slideshow", include_in_schema=False)
+    @app.get("/analytics", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
     def serve_spa(event_id: str | None = None) -> Any:
         _ = event_id

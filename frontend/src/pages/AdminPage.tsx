@@ -243,6 +243,9 @@ export function AdminPage() {
           <Link to="/slideshow" className="btn-secondary">
             大屏投影 (/slideshow)
           </Link>
+          <Link to="/analytics" className="btn-secondary">
+            数据战报 (/analytics)
+          </Link>
           <button type="button" className="btn-primary" onClick={() => void refreshAll()}>
             刷新状态
           </button>

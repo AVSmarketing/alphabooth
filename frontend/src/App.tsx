@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AdminPage } from "./pages/AdminPage";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BoothPage } from "./pages/BoothPage";
 import { LauncherPage } from "./pages/LauncherPage";
 import { SetupWizardPage } from "./pages/SetupWizardPage";
@@ -16,6 +17,7 @@ export function App() {
         <Route path="/booth" element={<BoothPage />} />
         <Route path="/share" element={<SharePage />} />
         <Route path="/slideshow" element={<SlideshowPage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/launcher" replace />} />
       </Routes>

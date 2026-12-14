@@ -1,4 +1,5 @@
 import type {
+  AnalyticsSummary,
   EventItem,
   FrameStylesResponse,
   HealthResponse,
@@ -195,6 +196,15 @@ export const api = {
     }>("/api/shares/flush", { method: "POST" }),
   retryShare: (shareId: string) =>
     requestJson<ShareItem>(`/api/shares/${shareId}/retry`, { method: "POST" }),
+
+  getAnalyticsSummary: (eventId?: string) => {
+    const qs = eventId ? `?event_id=${encodeURIComponent(eventId)}` : "";
+    return requestJson<AnalyticsSummary>(`/api/analytics/summary${qs}`);
+  },
+  getAnalyticsCsvUrl: (eventId?: string) => {
+    const qs = eventId ? `?event_id=${encodeURIComponent(eventId)}` : "";
+    return `/api/analytics/report.csv${qs}`;
+  },
 };
 
 export function connectEventSocket(

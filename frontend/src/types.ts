@@ -190,3 +190,47 @@ export interface WsEventMessage {
     | "share_updated";
   payload: unknown;
 }
+
+export interface AnalyticsTemplateRow {
+  template_id: string;
+  template_name: string;
+  paper_size: string;
+  count: number;
+  share_pct: number;
+}
+
+export interface AnalyticsHourlyRow {
+  hour: string;
+  sessions: number;
+  prints: number;
+}
+
+export interface AnalyticsSummary {
+  scope: "event" | "all";
+  event: EventItem | null;
+  generated_at: string;
+  kpis: {
+    total_sessions: number;
+    gif_sessions: number;
+    gif_rate_pct: number;
+    total_print_jobs: number;
+    total_printed_copies: number;
+    print_success_rate_pct: number;
+    share_total: number;
+    share_email_count: number;
+    share_whatsapp_count: number;
+    share_sent_count: number;
+    unique_recipients: number;
+    estimated_guests: number;
+    peak_hour: string;
+  };
+  print_status: {
+    completed: number;
+    failed: number;
+    cancelled: number;
+    queued: number;
+  };
+  template_breakdown: AnalyticsTemplateRow[];
+  hourly_activity: AnalyticsHourlyRow[];
+}
+
