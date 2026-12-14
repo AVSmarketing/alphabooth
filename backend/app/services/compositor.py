@@ -19,55 +19,159 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 from app.services.frame_styles import FrameStylePreset, get_frame_style
 from app.utils import atomic_write_bytes
 
-_SERIF_FONT_CANDIDATES = [
-    # Windows
-    "C:/Windows/Fonts/georgia.ttf",
-    "C:/Windows/Fonts/times.ttf",
-    "C:/Windows/Fonts/pala.ttf",
-    # Linux
-    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-    "/usr/share/fonts/truetype/freefont/FreeSerifBoldItalic.ttf",
-    "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+TITLE_STYLE_PRESETS: list[dict[str, str]] = [
+    {
+        "id": "wedding_romantic",
+        "name": "浪漫婚礼 · 居中花艺",
+        "category": "Wedding Feel",
+        "tagline": "花艺枝蔓分割线 + 优雅大字姓名 + 仪式感日期",
+    },
+    {
+        "id": "wedding_editorial",
+        "name": "高定婚礼 · 杂志封面",
+        "category": "Wedding Feel",
+        "tagline": "THE WEDDING OF 眉标 + 徽章 + 极细杂志横线",
+    },
+    {
+        "id": "event_corporate",
+        "name": "商务活动 · 品牌左对齐",
+        "category": "Event Feel",
+        "tagline": "左侧鎏金竖条 + 大号左对齐主题 + 右侧胶囊日期牌",
+    },
+    {
+        "id": "event_gala",
+        "name": "盛典晚宴 · 鎏金铭牌",
+        "category": "Event Feel",
+        "tagline": "双线鎏金圆角铭牌框 + 菱形星标 + 尊贵晚宴气质",
+    },
+    {
+        "id": "party_celebration",
+        "name": "派对狂欢 · 星光撞色",
+        "category": "Party Feel",
+        "tagline": "四角星光点缀 + 高对比反色日期胶囊 + 欢庆张力",
+    },
+    {
+        "id": "party_retro",
+        "name": "复古胶片 · 派对日期印",
+        "category": "Party Feel",
+        "tagline": "左对齐复古海报字 + 右下角经典胶片相机日期印章",
+    },
 ]
 
-_CJK_FONT_CANDIDATES = [
-    # Windows
-    "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/simsun.ttc",
-    # Linux
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+TITLE_FONT_PRESETS: list[dict[str, str]] = [
+    {"id": "serif_luxury", "name": "高定衬线 (Didot / Georgia)", "tagline": "奢华婚礼与杂志封面首选"},
+    {"id": "script_wedding", "name": "浪漫手写 (Snell / Script)", "tagline": "流动花体 · 浓郁 Wedding Feel"},
+    {"id": "sans_modern", "name": "现代无衬线 (Helvetica / Arial)", "tagline": "品牌活动 / 企业年会清晰大气"},
+    {"id": "display_bold", "name": "派对海报粗体 (Futura / Impact)", "tagline": "视觉冲击强 · Party Feel 必备"},
+    {"id": "editorial_cjk", "name": "东方雅韵中文 (苹方 / 宋体 / 雅黑)", "tagline": "中式婚宴与中文标题清晰锐利"},
 ]
 
-_SANS_FONT_CANDIDATES = [
-    # Windows
-    "C:/Windows/Fonts/segoeui.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-    # Linux
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-]
+_FONT_MAP: dict[str, list[str]] = {
+    "serif_luxury": [
+        # macOS
+        "/System/Library/Fonts/Supplemental/Didot.ttc",
+        "/System/Library/Fonts/Supplemental/Baskerville.ttc",
+        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
+        # Windows
+        "C:/Windows/Fonts/georgiab.ttf",
+        "C:/Windows/Fonts/georgia.ttf",
+        "C:/Windows/Fonts/timesbd.ttf",
+        "C:/Windows/Fonts/pala.ttf",
+        # Linux
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSerifBold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+    ],
+    "script_wedding": [
+        # macOS
+        "/System/Library/Fonts/Supplemental/SnellRoundhand.ttc",
+        "/System/Library/Fonts/Supplemental/Zapfino.ttf",
+        "/System/Library/Fonts/Supplemental/Brush Script.ttf",
+        "/System/Library/Fonts/Supplemental/Savoye LET.ttc",
+        "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+        # Windows
+        "C:/Windows/Fonts/SCRIPTBL.TTF",
+        "C:/Windows/Fonts/VLADIMIR.TTF",
+        "C:/Windows/Fonts/georgiai.ttf",
+        # Linux
+        "/usr/share/fonts/truetype/freefont/FreeSerifBoldItalic.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",
+    ],
+    "sans_modern": [
+        # macOS
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        # Windows
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        # Linux
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ],
+    "display_bold": [
+        # macOS
+        "/System/Library/Fonts/Supplemental/Futura.ttc",
+        "/System/Library/Fonts/Supplemental/Copperplate.ttc",
+        "/System/Library/Fonts/Supplemental/Impact.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        # Windows
+        "C:/Windows/Fonts/impact.ttf",
+        "C:/Windows/Fonts/ariblk.ttf",
+        "C:/Windows/Fonts/seguibl.ttf",
+        # Linux
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "editorial_cjk": [
+        # macOS
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        # Windows
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        # Linux
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ],
+}
 
 
 def _has_cjk(text: str) -> bool:
     return any("\u4e00" <= ch <= "\u9fff" for ch in text)
 
 
-@lru_cache(maxsize=64)
-def _load_font(size: int, style: str = "serif", needs_cjk: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+@lru_cache(maxsize=128)
+def _load_font(
+    size: int,
+    style: str = "serif_luxury",
+    needs_cjk: bool = False,
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    font_key = style
+    if font_key == "serif":
+        font_key = "serif_luxury"
+    elif font_key == "sans":
+        font_key = "sans_modern"
+
     candidates: list[str] = []
     if needs_cjk:
-        candidates.extend(_CJK_FONT_CANDIDATES)
-    if style == "serif":
-        candidates.extend(_SERIF_FONT_CANDIDATES)
-    else:
-        candidates.extend(_SANS_FONT_CANDIDATES)
-    candidates.extend(_SANS_FONT_CANDIDATES)
+        candidates.extend(_FONT_MAP["editorial_cjk"])
+    candidates.extend(_FONT_MAP.get(font_key, _FONT_MAP["serif_luxury"]))
+    candidates.extend(_FONT_MAP["sans_modern"])
 
+    safe_size = max(12, int(size))
     for path in candidates:
         if Path(path).exists():
             try:
-                return ImageFont.truetype(path, size=size)
+                return ImageFont.truetype(path, size=safe_size)
             except OSError:
                 continue
     return ImageFont.load_default()
@@ -94,12 +198,36 @@ def _draw_centered_text(
     text: str,
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     fill: tuple[int, int, int],
-) -> None:
+) -> tuple[int, int]:
     if not text:
-        return
+        return (0, 0)
     bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
-    draw.text((cx - tw // 2, y), text, font=font, fill=fill)
+    th = bbox[3] - bbox[1]
+    draw.text((cx - tw // 2, y - bbox[1]), text, font=font, fill=fill)
+    return (tw, th)
+
+
+def _draw_sparkle(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    radius: int,
+    fill: tuple[int, int, int],
+) -> None:
+    """Draw a crisp 4-point celebratory star/sparkle."""
+    inner = max(2, radius // 4)
+    pts = [
+        (cx, cy - radius),
+        (cx + inner, cy - inner),
+        (cx + radius, cy),
+        (cx + inner, cy + inner),
+        (cx, cy + radius),
+        (cx - inner, cy + inner),
+        (cx - radius, cy),
+        (cx - inner, cy - inner),
+    ]
+    draw.polygon(pts, fill=fill)
 
 
 def _draw_ornament_border(
@@ -111,88 +239,160 @@ def _draw_ornament_border(
     accent: tuple[int, int, int],
     ornament_style: str,
 ) -> None:
-    """Draw procedural 300 DPI luxury ornaments for a panel region (full sheet or 2x6 strip)."""
+    """Draw architecturally distinct 300 DPI luxury frame motifs (not just recolored rectangles)."""
     w = x1 - x0
     h = y1 - y0
-    pad = max(16, min(w, h) // 36)
+    pad = max(18, min(w, h) // 34)
 
     if ornament_style == "double_hairline":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=3)
-        draw.rectangle(
-            (x0 + pad + 10, y0 + pad + 10, x1 - pad - 10, y1 - pad - 10),
-            outline=accent,
-            width=1,
-        )
+        # Architectural double mat with notched inner corners & side diamond pins
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=4)
+        p2 = pad + 14
+        draw.rectangle((x0 + p2, y0 + p2, x1 - p2, y1 - p2), outline=accent, width=2)
+        notch = max(20, min(w, h) // 26)
+        for sx, dx in ((x0 + p2, 1), (x1 - p2, -1)):
+            for sy, dy in ((y0 + p2, 1), (y1 - p2, -1)):
+                draw.line([(sx, sy + dy * notch), (sx + dx * notch, sy)], fill=accent, width=3)
+        mid_y = (y0 + y1) // 2
+        for mx in (x0 + pad, x1 - pad):
+            draw.polygon([(mx, mid_y - 9), (mx + 9, mid_y), (mx, mid_y + 9), (mx - 9, mid_y)], fill=accent)
+
     elif ornament_style == "art_deco_corners":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=2)
-        c_len = max(36, min(w, h) // 12)
-        step = max(10, c_len // 4)
+        # Dramatic 1920s Gatsby sunburst rays + stepped geometric brackets
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=3)
+        c_len = max(54, min(w, h) // 9)
+        step = max(14, c_len // 4)
         for sx, dx in ((x0 + pad, 1), (x1 - pad, -1)):
             for sy, dy in ((y0 + pad, 1), (y1 - pad, -1)):
-                # Stepped 1920s Gatsby corner brackets
-                draw.line([(sx, sy + dy * c_len), (sx + dx * step, sy + dy * c_len)], fill=accent, width=3)
-                draw.line([(sx + dx * step, sy + dy * c_len), (sx + dx * step, sy + dy * step)], fill=accent, width=3)
-                draw.line([(sx + dx * step, sy + dy * step), (sx + dx * c_len, sy + dy * step)], fill=accent, width=3)
-                draw.line([(sx + dx * c_len, sy + dy * step), (sx + dx * c_len, sy)], fill=accent, width=3)
-                # Diagonal sunburst line
-                draw.line([(sx, sy), (sx + dx * (c_len // 2), sy + dy * (c_len // 2))], fill=accent, width=2)
+                draw.line([(sx, sy + dy * c_len), (sx + dx * step, sy + dy * c_len)], fill=accent, width=4)
+                draw.line([(sx + dx * step, sy + dy * c_len), (sx + dx * step, sy + dy * step)], fill=accent, width=4)
+                draw.line([(sx + dx * step, sy + dy * step), (sx + dx * c_len, sy + dy * step)], fill=accent, width=4)
+                draw.line([(sx + dx * c_len, sy + dy * step), (sx + dx * c_len, sy)], fill=accent, width=4)
+                # 5 Gatsby sunburst fan rays
+                for angle_deg in (12, 28, 45, 62, 78):
+                    rad = math.radians(angle_deg)
+                    ray_len = int(c_len * (0.95 if angle_deg == 45 else 0.72))
+                    ex = sx + int(dx * math.cos(rad) * ray_len)
+                    ey = sy + int(dy * math.sin(rad) * ray_len)
+                    draw.line([(sx, sy), (ex, ey)], fill=accent, width=2)
+
     elif ornament_style == "oriental_corner":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=4)
-        draw.rectangle(
-            (x0 + pad + 12, y0 + pad + 12, x1 - pad - 12, y1 - pad - 12),
-            outline=accent,
-            width=2,
-        )
-        sq = max(22, min(w, h) // 22)
-        for sx, dx in ((x0 + pad + 12, 1), (x1 - pad - 12, -1)):
-            for sy, dy in ((y0 + pad + 12, 1), (y1 - pad - 12, -1)):
+        # Traditional Chinese key-fret (回字纹) corner brackets + imperial double frame
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=5)
+        p2 = pad + 14
+        draw.rectangle((x0 + p2, y0 + p2, x1 - p2, y1 - p2), outline=accent, width=2)
+        sq = max(36, min(w, h) // 16)
+        sq2 = sq // 2
+        for sx, dx in ((x0 + p2, 1), (x1 - p2, -1)):
+            for sy, dy in ((y0 + p2, 1), (y1 - p2, -1)):
+                # Outer fret square
                 draw.rectangle(
-                    (
-                        min(sx, sx + dx * sq),
-                        min(sy, sy + dy * sq),
-                        max(sx, sx + dx * sq),
-                        max(sy, sy + dy * sq),
-                    ),
+                    (min(sx, sx + dx * sq), min(sy, sy + dy * sq), max(sx, sx + dx * sq), max(sy, sy + dy * sq)),
                     outline=accent,
                     width=3,
                 )
+                # Inner spiral fret square
+                ix = sx + dx * (sq2 // 2)
+                iy = sy + dy * (sq2 // 2)
+                draw.rectangle(
+                    (min(ix, ix + dx * sq2), min(iy, iy + dy * sq2), max(ix, ix + dx * sq2), max(iy, iy + dy * sq2)),
+                    outline=accent,
+                    width=2,
+                )
+
     elif ornament_style == "botanical_arch":
+        # Curved floral/botanical canopy arch + corner leafy vines
         draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=2)
-        # Delicate symmetrical leaf sprigs at top center
         cx = (x0 + x1) // 2
-        ty = y0 + pad + 18
+        ty = y0 + pad + 20
+        # Top botanical vine with delicate paired leaves
+        span = min(220, w // 3)
         for side in (-1, 1):
-            draw.line([(cx, ty), (cx + side * 68, ty)], fill=accent, width=2)
-            for offset in (18, 38, 56):
+            draw.line([(cx, ty), (cx + side * span, ty)], fill=accent, width=2)
+            for offset in range(24, span, 32):
                 lx = cx + side * offset
-                draw.ellipse((lx - 7, ty - 11, lx + 7, ty + 2), outline=accent, width=2)
+                draw.ellipse((lx - 9, ty - 14, lx + 9, ty - 1), outline=accent, width=2)
+                draw.ellipse((lx - 7, ty + 2, lx + 7, ty + 13), outline=accent, width=2)
+        _draw_sparkle(draw, cx, ty, 11, accent)
+        # Corner curved botanical arcs
+        arc_r = max(46, min(w, h) // 13)
+        draw.arc((x0 + pad - arc_r, y0 + pad - arc_r, x0 + pad + arc_r, y0 + pad + arc_r), 0, 90, fill=accent, width=3)
+        draw.arc((x1 - pad - arc_r, y0 + pad - arc_r, x1 - pad + arc_r, y0 + pad + arc_r), 90, 180, fill=accent, width=3)
+        draw.arc((x0 + pad - arc_r, y1 - pad - arc_r, x0 + pad + arc_r, y1 - pad + arc_r), 270, 360, fill=accent, width=3)
+        draw.arc((x1 - pad - arc_r, y1 - pad - arc_r, x1 - pad + arc_r, y1 - pad + arc_r), 180, 270, fill=accent, width=3)
+
     elif ornament_style == "film_sprockets":
-        hole_w = 18 if w > 800 else 12
-        hole_h = 26 if w > 800 else 18
-        spacing = 54 if w > 800 else 42
-        for y in range(y0 + 28, y1 - 28, spacing):
+        # Authentic 35mm cinema sprocket rails on both edges + frame numbers
+        rail_w = 54 if w > 800 else 32
+        hole_w = 24 if w > 800 else 14
+        hole_h = 34 if w > 800 else 20
+        spacing = 64 if w > 800 else 44
+        draw.line([(x0 + rail_w, y0), (x0 + rail_w, y1)], fill=accent, width=2)
+        draw.line([(x1 - rail_w, y0), (x1 - rail_w, y1)], fill=accent, width=2)
+        for y in range(y0 + 24, y1 - 24, spacing):
             draw.rounded_rectangle(
-                (x0 + 10, y, x0 + 10 + hole_w, y + hole_h),
-                radius=4,
+                (x0 + (rail_w - hole_w) // 2, y, x0 + (rail_w + hole_w) // 2, y + hole_h),
+                radius=5,
                 outline=accent,
-                width=2,
+                width=3,
             )
             draw.rounded_rectangle(
-                (x1 - 10 - hole_w, y, x1 - 10, y + hole_h),
-                radius=4,
+                (x1 - (rail_w + hole_w) // 2, y, x1 - (rail_w - hole_w) // 2, y + hole_h),
+                radius=5,
                 outline=accent,
-                width=2,
+                width=3,
             )
+
     elif ornament_style == "marble_gala":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=2)
-        # Subtle luxury gold diagonal vein lines in top-right and bottom-left corners
-        draw.line([(x1 - 160, y0 + pad), (x1 - pad, y0 + 130)], fill=accent, width=1)
-        draw.line([(x1 - 120, y0 + pad), (x1 - pad, y0 + 95)], fill=accent, width=2)
-        draw.line([(x0 + pad, y1 - 130), (x0 + 160, y1 - pad)], fill=accent, width=1)
+        # Kintsugi golden diagonal veins + 4-point celebration sparkles
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=3)
+        draw.line([(x1 - 240, y0 + pad), (x1 - pad, y0 + 190)], fill=accent, width=2)
+        draw.line([(x1 - 180, y0 + pad), (x1 - pad, y0 + 135)], fill=accent, width=4)
+        draw.line([(x1 - 120, y0 + pad), (x1 - pad, y0 + 85)], fill=accent, width=1)
+        draw.line([(x0 + pad, y1 - 190), (x0 + 240, y1 - pad)], fill=accent, width=2)
+        draw.line([(x0 + pad, y1 - 135), (x0 + 180, y1 - pad)], fill=accent, width=4)
+        _draw_sparkle(draw, x1 - pad - 42, y0 + pad + 42, 16, accent)
+        _draw_sparkle(draw, x0 + pad + 42, y1 - pad - 42, 16, accent)
+
     elif ornament_style == "monogram_crest":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=2)
+        # Royal dotted/beaded pearl border + inner frame
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=3)
+        dot_step = 26 if w > 800 else 20
+        p_out = pad - 10
+        for px in range(x0 + p_out, x1 - p_out, dot_step):
+            draw.ellipse((px - 2, y0 + p_out - 2, px + 2, y0 + p_out + 2), fill=accent)
+            draw.ellipse((px - 2, y1 - p_out - 2, px + 2, y1 - p_out + 2), fill=accent)
+        for py in range(y0 + p_out, y1 - p_out, dot_step):
+            draw.ellipse((x0 + p_out - 2, py - 2, x0 + p_out + 2, py + 2), fill=accent)
+            draw.ellipse((x1 - p_out - 2, py - 2, x1 - p_out + 2, py + 2), fill=accent)
+
     elif ornament_style == "vogue_masthead":
-        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=1)
+        # High-fashion editorial hairline frame with corner crop marks
+        draw.rectangle((x0 + pad, y0 + pad, x1 - pad, y1 - pad), outline=accent, width=2)
+        mark = 28 if w > 800 else 18
+        for sx, dx in ((x0 + pad - 6, -1), (x1 - pad + 6, 1)):
+            for sy, dy in ((y0 + pad - 6, -1), (y1 - pad + 6, 1)):
+                draw.line([(sx, sy), (sx - dx * mark, sy)], fill=accent, width=3)
+                draw.line([(sx, sy), (sx, sy - dy * mark)], fill=accent, width=3)
+
+
+def _fit_font_size(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    base_size: int,
+    max_width: int,
+    font_style: str,
+    needs_cjk: bool,
+) -> tuple[ImageFont.FreeTypeFont | ImageFont.ImageFont, int]:
+    """Auto-fit enlarged typography so long event names never clip past frame margins."""
+    size = base_size
+    while size > 20:
+        font = _load_font(size, style=font_style, needs_cjk=needs_cjk)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return font, size
+        size = int(size * 0.9)
+    return _load_font(20, style=font_style, needs_cjk=needs_cjk), 20
 
 
 def _draw_footer_typography(
@@ -205,49 +405,214 @@ def _draw_footer_typography(
     event_name: str,
     event_date: str,
     monogram: str,
+    title_style: str = "wedding_romantic",
+    title_font: str = "serif_luxury",
+    title_scale: int = 115,
 ) -> None:
-    """Render high-DPI Names, Date, and Monogram centered in the footer region."""
+    """Render expressive, enlarged Names & Date in 6 Wedding / Event / Party typography layouts."""
     accent = _hex_to_rgb(style.accent_color)
     text_rgb = _hex_to_rgb(style.text_color)
     muted_rgb = _hex_to_rgb(style.muted_color)
-    clean_name = (event_name or "AlphaBooth Wedding").strip()
+    bg_rgb = _hex_to_rgb(style.bg_color)
+
+    clean_name = (event_name or "AlphaBooth Wedding").strip()[:42]
     clean_date = (event_date or "").strip()
-    clean_mono = (monogram or "A&B").strip().upper()
+    clean_mono = (monogram or "A&B").strip().upper()[:5]
+
     is_narrow = panel_width < 700
+    footer_h = max(120, footer_bottom - footer_top)
+    scale_mult = max(0.7, min(1.8, float(title_scale or 115) / 100.0))
 
-    title_size = 34 if is_narrow else 52
-    if len(clean_name) > 22:
-        title_size = int(title_size * 0.82)
-    sub_size = 20 if is_narrow else 26
-    mono_size = 22 if is_narrow else 28
+    # Significantly enlarged base sizes for 300 DPI legibility & visual drama
+    base_title = (44 if is_narrow else (84 if footer_h >= 240 else 68))
+    target_title = int(base_title * scale_mult)
+    # Clamp height so it stays balanced inside footer_h
+    target_title = min(target_title, int(footer_h * 0.56))
+    sub_size = max(18, min(int((24 if is_narrow else 34) * (0.65 + 0.35 * scale_mult)), int(footer_h * 0.24)))
 
-    title_font = _load_font(title_size, style="serif", needs_cjk=_has_cjk(clean_name))
-    sub_font = _load_font(sub_size, style="sans", needs_cjk=_has_cjk(clean_date))
-    mono_font = _load_font(mono_size, style="serif", needs_cjk=False)
+    name_cjk = _has_cjk(clean_name)
+    date_cjk = _has_cjk(clean_date)
+    x_left = cx - panel_width // 2 + (36 if is_narrow else 90)
+    x_right = cx + panel_width // 2 - (36 if is_narrow else 90)
+    max_text_w = max(180, x_right - x_left)
 
-    # Top hairline / crest divider
-    line_half = int(panel_width * 0.36)
-    div_y = footer_top + 14
-    if style.ornament_style == "monogram_crest":
-        r = 24 if is_narrow else 30
-        draw.line([(cx - line_half, div_y + r), (cx - r - 14, div_y + r)], fill=accent, width=2)
-        draw.line([(cx + r + 14, div_y + r), (cx + line_half, div_y + r)], fill=accent, width=2)
-        draw.ellipse((cx - r, div_y, cx + r, div_y + 2 * r), outline=accent, width=3)
-        _draw_centered_text(draw, cx, div_y + r - mono_size // 2 - 2, clean_mono[:4], mono_font, accent)
-        name_y = div_y + 2 * r + 14
+    # ------------------------------------------------------------------
+    # Style 1: WEDDING FEEL — Romantic Centered Script & Botanical Sprig
+    # ------------------------------------------------------------------
+    if title_style == "wedding_romantic":
+        effective_font = "script_wedding" if title_font == "script_wedding" else title_font
+        t_font, t_sz = _fit_font_size(draw, clean_name, target_title, max_text_w, effective_font, name_cjk)
+        s_font = _load_font(sub_size, style="serif_luxury", needs_cjk=date_cjk)
+
+        # Delicate botanical sprig divider at top
+        div_y = footer_top + int(footer_h * 0.12)
+        span = min(int(panel_width * 0.28), 240)
+        draw.line([(cx - span, div_y), (cx - 24, div_y)], fill=accent, width=2)
+        draw.line([(cx + 24, div_y), (cx + span, div_y)], fill=accent, width=2)
+        _draw_sparkle(draw, cx, div_y, 9, accent)
+
+        name_y = div_y + int(footer_h * 0.12)
+        _, name_h = _draw_centered_text(draw, cx, name_y, clean_name, t_font, text_rgb)
+
+        date_parts = [p for p in (clean_date, clean_mono) if p]
+        date_text = "   ✦   ".join(date_parts) if date_parts else "FOREVER & ALWAYS"
+        date_y = min(footer_bottom - sub_size - 12, name_y + name_h + 18)
+        _draw_centered_text(draw, cx, date_y, date_text, s_font, muted_rgb)
+        return
+
+    # ------------------------------------------------------------------
+    # Style 2: WEDDING FEEL — Editorial Magazine Cover
+    # ------------------------------------------------------------------
+    if title_style == "wedding_editorial":
+        kicker_sz = max(14, int(sub_size * 0.72))
+        k_font = _load_font(kicker_sz, style="sans_modern", needs_cjk=False)
+        t_font, _ = _fit_font_size(draw, clean_name.upper(), target_title, max_text_w, title_font, name_cjk)
+        s_font = _load_font(sub_size, style="serif_luxury", needs_cjk=date_cjk)
+
+        kicker_y = footer_top + int(footer_h * 0.08)
+        _draw_centered_text(draw, cx, kicker_y, f"THE CELEBRATION OF  ·  {clean_mono}", k_font, accent)
+
+        name_y = kicker_y + kicker_sz + 14
+        _, name_h = _draw_centered_text(draw, cx, name_y, clean_name.upper(), t_font, text_rgb)
+
+        rule_y = min(footer_bottom - sub_size - 24, name_y + name_h + 16)
+        draw.line([(x_left + 30, rule_y), (x_right - 30, rule_y)], fill=accent, width=2)
+        if clean_date:
+            _draw_centered_text(draw, cx, rule_y + 10, clean_date, s_font, muted_rgb)
+        return
+
+    # ------------------------------------------------------------------
+    # Style 3: EVENT FEEL — Corporate / Brand Asymmetric Left-Aligned
+    # ------------------------------------------------------------------
+    if title_style == "event_corporate":
+        # Left vertical gold accent bar + bold left-aligned title + right date pill
+        bar_x = x_left
+        bar_top = footer_top + int(footer_h * 0.16)
+        bar_bot = footer_bottom - int(footer_h * 0.16)
+        draw.rectangle((bar_x, bar_top, bar_x + (7 if not is_narrow else 5), bar_bot), fill=accent)
+
+        text_x = bar_x + (26 if not is_narrow else 16)
+        avail_w = int(max_text_w * (0.9 if is_narrow else 0.66))
+        t_font, _ = _fit_font_size(draw, clean_name, target_title, avail_w, title_font, name_cjk)
+        s_font = _load_font(sub_size, style="sans_modern", needs_cjk=date_cjk)
+
+        t_bbox = draw.textbbox((0, 0), clean_name, font=t_font)
+        th = t_bbox[3] - t_bbox[1]
+        if is_narrow:
+            ny = bar_top + 4
+            draw.text((text_x, ny - t_bbox[1]), clean_name, font=t_font, fill=text_rgb)
+            if clean_date:
+                draw.text((text_x, ny + th + 14), clean_date, font=s_font, fill=accent)
+        else:
+            ny = (bar_top + bar_bot - th) // 2
+            draw.text((text_x, ny - t_bbox[1]), clean_name, font=t_font, fill=text_rgb)
+            # Right-aligned pill badge for Date & Monogram
+            badge_text = clean_date or clean_mono
+            b_bbox = draw.textbbox((0, 0), badge_text, font=s_font)
+            bw = b_bbox[2] - b_bbox[0]
+            bh = b_bbox[3] - b_bbox[1]
+            pad_x, pad_y = 26, 14
+            bx1 = x_right
+            bx0 = bx1 - bw - pad_x * 2
+            by0 = (bar_top + bar_bot - bh) // 2 - pad_y
+            by1 = by0 + bh + pad_y * 2
+            draw.rounded_rectangle((bx0, by0, bx1, by1), radius=12, outline=accent, width=3)
+            draw.text((bx0 + pad_x, by0 + pad_y - b_bbox[1]), badge_text, font=s_font, fill=accent)
+        return
+
+    # ------------------------------------------------------------------
+    # Style 4: EVENT FEEL — Red Carpet Gala Nameplate Plaque
+    # ------------------------------------------------------------------
+    if title_style == "event_gala":
+        plaque_x0 = x_left + (6 if is_narrow else 40)
+        plaque_x1 = x_right - (6 if is_narrow else 40)
+        plaque_y0 = footer_top + int(footer_h * 0.10)
+        plaque_y1 = footer_bottom - int(footer_h * 0.10)
+        draw.rounded_rectangle((plaque_x0, plaque_y0, plaque_x1, plaque_y1), radius=16, outline=accent, width=4)
+        draw.rounded_rectangle(
+            (plaque_x0 + 8, plaque_y0 + 8, plaque_x1 - 8, plaque_y1 - 8),
+            radius=12,
+            outline=accent,
+            width=1,
+        )
+        t_font, _ = _fit_font_size(
+            draw,
+            clean_name,
+            int(target_title * 0.92),
+            max(140, (plaque_x1 - plaque_x0) - 64),
+            title_font,
+            name_cjk,
+        )
+        s_font = _load_font(int(sub_size * 0.92), style="sans_modern", needs_cjk=date_cjk)
+        ny = plaque_y0 + int((plaque_y1 - plaque_y0) * 0.18)
+        _, name_h = _draw_centered_text(draw, cx, ny, clean_name, t_font, text_rgb)
+        meta = "  ◆  ".join([p for p in (clean_mono, clean_date) if p]) or "GALA NIGHT"
+        _draw_centered_text(draw, cx, min(plaque_y1 - sub_size - 16, ny + name_h + 14), meta, s_font, accent)
+        return
+
+    # ------------------------------------------------------------------
+    # Style 5: PARTY FEEL — Celebration Sparkle & High-Contrast Pill
+    # ------------------------------------------------------------------
+    if title_style == "party_celebration":
+        t_font, _ = _fit_font_size(
+            draw,
+            clean_name,
+            int(target_title * 1.06),
+            max(140, max_text_w - 80),
+            "display_bold" if title_font == "display_bold" else title_font,
+            name_cjk,
+        )
+        s_font = _load_font(sub_size, style="display_bold", needs_cjk=date_cjk)
+        ny = footer_top + int(footer_h * 0.12)
+        tw, name_h = _draw_centered_text(draw, cx, ny, clean_name, t_font, text_rgb)
+
+        # Flanking celebratory sparkles
+        sp_r = 14 if not is_narrow else 9
+        _draw_sparkle(draw, cx - tw // 2 - sp_r * 2 - 6, ny + name_h // 2, sp_r, accent)
+        _draw_sparkle(draw, cx + tw // 2 + sp_r * 2 + 6, ny + name_h // 2, sp_r, accent)
+
+        # Solid high-contrast accent pill for Date
+        pill_text = f"  {clean_date or 'LET’S PARTY'}  ·  {clean_mono}  "
+        p_bbox = draw.textbbox((0, 0), pill_text, font=s_font)
+        pw = p_bbox[2] - p_bbox[0]
+        ph = p_bbox[3] - p_bbox[1]
+        py0 = min(footer_bottom - ph - 22, ny + name_h + 20)
+        draw.rounded_rectangle(
+            (cx - pw // 2 - 18, py0 - 8, cx + pw // 2 + 18, py0 + ph + 10),
+            radius=999,
+            fill=accent,
+        )
+        draw.text((cx - pw // 2, py0 - p_bbox[1]), pill_text, font=s_font, fill=bg_rgb)
+        return
+
+    # ------------------------------------------------------------------
+    # Style 6: PARTY FEEL — Retro Film Camera Date Stamp
+    # ------------------------------------------------------------------
+    t_font, _ = _fit_font_size(
+        draw,
+        clean_name,
+        int(target_title * 0.98),
+        int(max_text_w * (0.95 if is_narrow else 0.68)),
+        title_font,
+        name_cjk,
+    )
+    s_font = _load_font(int(sub_size * 1.05), style="display_bold", needs_cjk=date_cjk)
+    retro_orange = (255, 138, 61)
+    t_bbox = draw.textbbox((0, 0), clean_name, font=t_font)
+    th = t_bbox[3] - t_bbox[1]
+    ny = footer_top + int(footer_h * 0.22)
+    draw.text((x_left, ny - t_bbox[1]), clean_name, font=t_font, fill=text_rgb)
+
+    stamp_str = clean_date.replace("-", " ").strip() or "26 12 14"
+    if len(stamp_str) >= 10 and stamp_str[:2] == "20":
+        stamp_str = f"'{stamp_str[2:]}"
+    s_bbox = draw.textbbox((0, 0), stamp_str, font=s_font)
+    sw = s_bbox[2] - s_bbox[0]
+    if is_narrow:
+        draw.text((x_left, ny + th + 16), stamp_str, font=s_font, fill=retro_orange)
     else:
-        draw.line([(cx - line_half, div_y), (cx + line_half, div_y)], fill=accent, width=2)
-        # Center diamond accent
-        d = 6
-        draw.polygon([(cx, div_y - d), (cx + d, div_y), (cx, div_y + d), (cx - d, div_y)], fill=accent)
-        name_y = div_y + (22 if is_narrow else 24)
+        draw.text((x_right - sw, ny + max(0, (th - (s_bbox[3] - s_bbox[1])) // 2)), stamp_str, font=s_font, fill=retro_orange)
 
-    _draw_centered_text(draw, cx, name_y, clean_name[:38], title_font, text_rgb)
-
-    meta_parts = [p for p in (clean_date, clean_mono if style.ornament_style != "monogram_crest" else "") if p]
-    meta_line = "  •  ".join(meta_parts) if meta_parts else style.name_en.upper()
-    date_y = min(footer_bottom - sub_size - 16, name_y + title_size + 14)
-    _draw_centered_text(draw, cx, date_y, meta_line, sub_font, muted_rgb)
 
 
 PHOTO_FILTER_PRESETS: list[dict[str, str]] = [
@@ -320,8 +685,11 @@ def _render_canvas(
     monogram: str = "A&B",
     overlay_path: Path | None = None,
     photo_filter: str = "natural",
+    title_style: str = "wedding_romantic",
+    title_font: str = "serif_luxury",
+    title_scale: int = 115,
 ) -> Image.Image:
-    """Render full 300 DPI RGB composite canvas for any of the 36 luxury frame styles & 5 sizes."""
+    """Render full 300 DPI RGB composite canvas for any of the 36 luxury frame styles & 6 sizes."""
     style = get_frame_style(frame_style_id)
     canvas_w = int(template["canvas_width"])
     canvas_h = int(template["canvas_height"])
@@ -390,6 +758,9 @@ def _render_canvas(
                     event_name=event_name,
                     event_date=event_date,
                     monogram=monogram,
+                    title_style=title_style,
+                    title_font=title_font,
+                    title_scale=title_scale,
                 )
         else:
             _draw_ornament_border(
@@ -403,16 +774,18 @@ def _render_canvas(
             )
             # Editorial Vogue Masthead header on 4x6 portrait cover
             if layout_type == "4x6_portrait":
-                mast_font = _load_font(76, style="serif", needs_cjk=False)
+                mast_font = _load_font(78, style=title_font, needs_cjk=False)
                 mast_text = (
                     "VOGUE  EDITION"
                     if style.ornament_style == "vogue_masthead"
                     else f"{(monogram or 'A&B').upper()}  •  ATELIER"
                 )
                 _draw_centered_text(draw, canvas_w // 2, 54, mast_text, mast_font, text_rgb)
-                footer_top = 1545
+                footer_top = 1538
+            elif layout_type == "4x6_portrait_dual":
+                footer_top = 1490
             else:
-                footer_top = 1025
+                footer_top = 1020
 
             _draw_footer_typography(
                 draw,
@@ -424,6 +797,9 @@ def _render_canvas(
                 event_name=event_name,
                 event_date=event_date,
                 monogram=monogram,
+                title_style=title_style,
+                title_font=title_font,
+                title_scale=title_scale,
             )
     elif overlay_path is not None:
         with Image.open(overlay_path) as ov_src:
@@ -454,6 +830,9 @@ def compose_session_images(
     event_date: str = "",
     monogram: str = "A&B",
     photo_filter: str = "natural",
+    title_style: str = "wedding_romantic",
+    title_font: str = "serif_luxury",
+    title_scale: int = 115,
 ) -> tuple[Path, Path]:
     """Compose 300 DPI print image and 600px lightweight iPad thumbnail atomically."""
     if not raw_paths:
@@ -475,6 +854,9 @@ def compose_session_images(
             monogram=monogram,
             overlay_path=overlay_path,
             photo_filter=photo_filter,
+            title_style=title_style,
+            title_font=title_font,
+            title_scale=title_scale,
         )
         try:
             # 1) Save 300 DPI composite atomically
@@ -551,8 +933,11 @@ def render_frame_preview_bytes(
     overlay_path: Path | None = None,
     max_dim: int = 560,
     photo_filter: str = "natural",
+    title_style: str = "wedding_romantic",
+    title_font: str = "serif_luxury",
+    title_scale: int = 115,
 ) -> bytes:
-    """Render a lightweight JPEG preview of any (frame_style, template_size, photo_filter) combination."""
+    """Render a lightweight JPEG preview of any (frame_style, template_size, typography, filter) combination."""
     samples = [_make_editorial_sample_photo(i) for i in range(4)]
     try:
         canvas = _render_canvas(
@@ -564,6 +949,9 @@ def render_frame_preview_bytes(
             monogram=monogram,
             overlay_path=overlay_path,
             photo_filter=photo_filter,
+            title_style=title_style,
+            title_font=title_font,
+            title_scale=title_scale,
         )
         try:
             scale = min(max_dim / float(canvas.width), max_dim / float(canvas.height), 1.0)

@@ -2729,6 +2729,97 @@ a {
   transition: width 0.4s ease;
 }
 
+/* 4x6 Portrait Dual Schematic & Typography Studio Controls */
+.schem-4x6-portrait-dual {
+  width: 44px;
+  height: 62px;
+  border: 1.5px solid var(--gold);
+  border-radius: 4px;
+  padding: 4px 4px 12px;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 3px;
+}
+
+.schem-4x6-portrait-dual span {
+  display: block;
+  background: rgba(214, 183, 123, 0.25);
+  border-radius: 2px;
+}
+
+.title-style-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.title-style-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--ivory);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.title-style-card:hover {
+  border-color: var(--border-strong);
+}
+
+.title-style-card-active {
+  border-color: var(--gold);
+  background: rgba(214, 183, 123, 0.14);
+  box-shadow: 0 6px 18px rgba(214, 183, 123, 0.14);
+}
+
+.title-cat-badge {
+  display: inline-block;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(214, 183, 123, 0.18);
+  color: var(--gold-light);
+  margin-bottom: 5px;
+}
+
+.title-style-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.title-style-desc {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.font-scale-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.font-scale-slider {
+  flex: 1;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.font-scale-value {
+  min-width: 52px;
+  text-align: right;
+  font-weight: 600;
+  color: var(--gold-light);
+  font-size: 14px;
+}
+
 @media print {
   .no-print {
     display: none !important;

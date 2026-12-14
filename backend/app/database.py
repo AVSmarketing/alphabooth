@@ -42,6 +42,22 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "footer_text": "ALPHABOOTH  •  EDITORIAL",
     },
     {
+        "id": "4x6_portrait_dual",
+        "name": "4×6 竖版上下双图",
+        "layout_type": "4x6_portrait_dual",
+        "paper_size": "4x6",
+        "shot_count": 2,
+        "canvas_width": 1200,
+        "canvas_height": 1800,
+        "dpi": 300,
+        "slots": [
+            {"x": 90, "y": 90, "w": 1020, "h": 675, "shot_index": 0},
+            {"x": 90, "y": 795, "w": 1020, "h": 675, "shot_index": 1},
+        ],
+        "accent_color": "#d6b77b",
+        "footer_text": "ALPHABOOTH  •  DUO",
+    },
+    {
         "id": "4x6_grid3",
         "name": "4×6 时尚三宫格",
         "layout_type": "4x6_grid3",
@@ -162,11 +178,14 @@ class Database:
                     album_dir TEXT,
                     active_template_id TEXT NOT NULL REFERENCES templates(id),
                     frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold',
+                    title_style TEXT NOT NULL DEFAULT 'wedding_romantic',
+                    title_font TEXT NOT NULL DEFAULT 'serif_luxury',
+                    title_scale INTEGER NOT NULL DEFAULT 115,
                     ui_theme TEXT NOT NULL DEFAULT 'obsidian_gold',
                     photo_filter TEXT NOT NULL DEFAULT 'natural',
                     is_active INTEGER NOT NULL DEFAULT 0,
                     countdown_seconds INTEGER NOT NULL DEFAULT 3,
-                    max_copies INTEGER NOT NULL DEFAULT 4,
+                    max_copies INTEGER NOT NULL DEFAULT 0,
                     auto_print_copies INTEGER NOT NULL DEFAULT 0,
                     auto_reset_seconds INTEGER NOT NULL DEFAULT 30,
                     slideshow_interval_seconds INTEGER NOT NULL DEFAULT 6,
@@ -233,6 +252,18 @@ class Database:
                 (
                     "frame_style_id",
                     "ALTER TABLE events ADD COLUMN frame_style_id TEXT NOT NULL DEFAULT 'vogue_obsidian_gold'",
+                ),
+                (
+                    "title_style",
+                    "ALTER TABLE events ADD COLUMN title_style TEXT NOT NULL DEFAULT 'wedding_romantic'",
+                ),
+                (
+                    "title_font",
+                    "ALTER TABLE events ADD COLUMN title_font TEXT NOT NULL DEFAULT 'serif_luxury'",
+                ),
+                (
+                    "title_scale",
+                    "ALTER TABLE events ADD COLUMN title_scale INTEGER NOT NULL DEFAULT 115",
                 ),
                 (
                     "ui_theme",

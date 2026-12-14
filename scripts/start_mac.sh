@@ -26,12 +26,11 @@ else
   echo "[1/3] 检测到后端虚拟环境已就绪，跳过安装。"
 fi
 
-if [ ! -d "frontend/dist" ]; then
-  echo "[2/3] 安装前端依赖并构建生产包..."
-  (cd frontend && npm install && npm run build)
-else
-  echo "[2/3] 检测到前端构建产物 frontend/dist，跳过构建。"
+echo "[2/3] 检查前端依赖并构建最新界面..."
+if [ ! -d "frontend/node_modules" ]; then
+  (cd frontend && npm install)
 fi
+(cd frontend && npm run build)
 
 echo "[3/3] 启动 AlphaBooth 本地离线服务 (http://127.0.0.1:8000)..."
 (sleep 2 && open "http://127.0.0.1:8000/launcher" 2>/dev/null || true) &

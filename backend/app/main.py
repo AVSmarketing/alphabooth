@@ -46,6 +46,8 @@ from app.models import (
 )
 from app.services.compositor import (
     PHOTO_FILTER_PRESETS,
+    TITLE_FONT_PRESETS,
+    TITLE_STYLE_PRESETS,
     apply_signature_to_composite,
     compose_boomerang_gif,
     compose_session_images,
@@ -87,6 +89,9 @@ def _serialize_event(row: Any, default_sessions_dir: Path | None = None) -> dict
         data["bgm_url"] = None
         data["bgm_filename"] = None
     data["slideshow_interval_seconds"] = int(data.get("slideshow_interval_seconds") or 6)
+    data["title_style"] = str(data.get("title_style") or "wedding_romantic")
+    data["title_font"] = str(data.get("title_font") or "serif_luxury")
+    data["title_scale"] = int(data.get("title_scale") or 115)
     if not data.get("album_dir") and default_sessions_dir is not None:
         data["effective_album_dir"] = str(default_sessions_dir)
     else:
@@ -341,6 +346,10 @@ def create_app(
             str(active_event.get("frame_style_id") or "vogue_obsidian_gold"),
             str(active_event.get("event_date") or ""),
             str(active_event.get("monogram") or "A&B"),
+            str(active_event.get("photo_filter") or "natural"),
+            str(active_event.get("title_style") or "wedding_romantic"),
+            str(active_event.get("title_font") or "serif_luxury"),
+            int(active_event.get("title_scale") or 115),
         )
         profile = str(active_tpl["paper_size"])
         await asyncio.to_thread(prt.print_image, comp_path, profile, 1)
@@ -366,6 +375,8 @@ def create_app(
             "collections": FRAME_COLLECTIONS,
             "styles": [s.to_dict() for s in LUXURY_FRAME_STYLES],
             "filters": PHOTO_FILTER_PRESETS,
+            "title_styles": TITLE_STYLE_PRESETS,
+            "title_fonts": TITLE_FONT_PRESETS,
         }
 
     @app.get("/api/frames/preview")
@@ -376,6 +387,9 @@ def create_app(
         date: str = Query(default="2026-12-20"),
         monogram: str = Query(default="J&E"),
         photo_filter: str = Query(default="natural"),
+        title_style: str = Query(default="wedding_romantic"),
+        title_font: str = Query(default="serif_luxury"),
+        title_scale: int = Query(default=115, ge=70, le=180),
         event_id: str | None = Query(default=None),
     ) -> Response:
         with db.connect() as conn:
@@ -402,6 +416,9 @@ def create_app(
             overlay_path,
             560,
             photo_filter,
+            title_style,
+            title_font,
+            title_scale,
         )
         return Response(
             content=jpeg_bytes,
@@ -446,10 +463,11 @@ def create_app(
                 """
                 INSERT INTO events (
                     id, name, slug, event_date, monogram, album_dir,
-                    active_template_id, frame_style_id, ui_theme, photo_filter,
+                    active_template_id, frame_style_id, title_style, title_font, title_scale,
+                    ui_theme, photo_filter,
                     is_active, countdown_seconds, max_copies,
                     auto_print_copies, auto_reset_seconds, slideshow_interval_seconds, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -460,6 +478,9 @@ def create_app(
                     album_dir_clean,
                     payload.active_template_id,
                     valid_frame_style,
+                    payload.title_style,
+                    payload.title_font,
+                    payload.title_scale,
                     payload.ui_theme,
                     payload.photo_filter,
                     1 if payload.activate else 0,
@@ -517,6 +538,21 @@ def create_app(
                 if payload.frame_style_id is not None
                 else existing["frame_style_id"]
             )
+            new_title_style = (
+                payload.title_style
+                if payload.title_style is not None
+                else existing["title_style"]
+            )
+            new_title_font = (
+                payload.title_font
+                if payload.title_font is not None
+                else existing["title_font"]
+            )
+            new_title_scale = (
+                payload.title_scale
+                if payload.title_scale is not None
+                else existing["title_scale"]
+            )
             new_ui_theme = (
                 payload.ui_theme if payload.ui_theme is not None else existing["ui_theme"]
             )
@@ -554,8 +590,9 @@ def create_app(
                 """
                 UPDATE events
                 SET name = ?, event_date = ?, monogram = ?, album_dir = ?,
-                    active_template_id = ?, frame_style_id = ?, ui_theme = ?,
-                    photo_filter = ?, countdown_seconds = ?, max_copies = ?,
+                    active_template_id = ?, frame_style_id = ?,
+                    title_style = ?, title_font = ?, title_scale = ?,
+                    ui_theme = ?, photo_filter = ?, countdown_seconds = ?, max_copies = ?,
                     auto_print_copies = ?, auto_reset_seconds = ?,
                     slideshow_interval_seconds = ?
                 WHERE id = ?
@@ -567,6 +604,9 @@ def create_app(
                     new_album_dir,
                     new_tpl,
                     new_frame_style,
+                    new_title_style,
+                    new_title_font,
+                    new_title_scale,
                     new_ui_theme,
                     new_photo_filter,
                     new_countdown,
@@ -1207,6 +1247,9 @@ def create_app(
         event_date = str(evt_row["event_date"]) if evt_row else ""
         monogram = str(evt_row["monogram"]) if evt_row else "A&B"
         photo_filter = str(evt_row["photo_filter"]) if evt_row else "natural"
+        title_style = str(evt_row["title_style"]) if evt_row else "wedding_romantic"
+        title_font = str(evt_row["title_font"]) if evt_row else "serif_luxury"
+        title_scale = int(evt_row["title_scale"] or 115) if evt_row else 115
 
         try:
             composite_path, thumb_path = await asyncio.to_thread(
@@ -1220,6 +1263,9 @@ def create_app(
                 event_date,
                 monogram,
                 photo_filter,
+                title_style,
+                title_font,
+                title_scale,
             )
             gif_path = await asyncio.to_thread(
                 compose_boomerang_gif,

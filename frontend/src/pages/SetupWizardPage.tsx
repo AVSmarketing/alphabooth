@@ -12,6 +12,10 @@ import type {
   PhotoFilterId,
   PhotoFilterPreset,
   TemplateItem,
+  TitleFontId,
+  TitleFontPreset,
+  TitleStyleId,
+  TitleStylePreset,
   UiTheme,
 } from "../types";
 
@@ -40,6 +44,8 @@ export function SetupWizardPage() {
   const [collections, setCollections] = useState<FrameCollectionItem[]>([]);
   const [frameStyles, setFrameStyles] = useState<FrameStyleItem[]>([]);
   const [photoFilters, setPhotoFilters] = useState<PhotoFilterPreset[]>([]);
+  const [titleStyles, setTitleStyles] = useState<TitleStylePreset[]>([]);
+  const [titleFonts, setTitleFonts] = useState<TitleFontPreset[]>([]);
   const [activeCollection, setActiveCollection] = useState<string>("all");
   const [savedEventId, setSavedEventId] = useState<string | null>(routeEventId ?? null);
 
@@ -49,12 +55,15 @@ export function SetupWizardPage() {
   const [monogram, setMonogram] = useState("J&E");
   const [albumDir, setAlbumDir] = useState("");
   const [albumDirTouched, setAlbumDirTouched] = useState(false);
-  const [templateId, setTemplateId] = useState("4x6_portrait");
+  const [templateId, setTemplateId] = useState("4x6_portrait_dual");
   const [frameStyleId, setFrameStyleId] = useState("vogue_obsidian_gold");
+  const [titleStyle, setTitleStyle] = useState<TitleStyleId>("wedding_romantic");
+  const [titleFont, setTitleFont] = useState<TitleFontId>("serif_luxury");
+  const [titleScale, setTitleScale] = useState<number>(115);
   const [uiTheme, setUiTheme] = useState<UiTheme>("obsidian_gold");
   const [photoFilter, setPhotoFilter] = useState<PhotoFilterId>("natural");
   const [countdownSec, setCountdownSec] = useState(3);
-  const [maxCopies, setMaxCopies] = useState(4);
+  const [maxCopies, setMaxCopies] = useState(0);
   const [autoPrintCopies, setAutoPrintCopies] = useState(0);
   const [autoResetSec, setAutoResetSec] = useState(30);
   const [overlayUrl, setOverlayUrl] = useState<string | null>(null);
@@ -86,6 +95,8 @@ export function SetupWizardPage() {
       setCollections(stylesRes.collections);
       setFrameStyles(stylesRes.styles);
       setPhotoFilters(stylesRes.filters ?? []);
+      setTitleStyles(stylesRes.title_styles ?? []);
+      setTitleFonts(stylesRes.title_fonts ?? []);
 
       if (routeEventId) {
         const found = evts.find((e) => e.id === routeEventId);
@@ -98,6 +109,9 @@ export function SetupWizardPage() {
           setAlbumDirTouched(true);
           setTemplateId(found.active_template_id);
           setFrameStyleId(found.frame_style_id || "vogue_obsidian_gold");
+          setTitleStyle(found.title_style || "wedding_romantic");
+          setTitleFont(found.title_font || "serif_luxury");
+          setTitleScale(found.title_scale || 115);
           setUiTheme(found.ui_theme || "obsidian_gold");
           setPhotoFilter(found.photo_filter || "natural");
           setCountdownSec(found.countdown_seconds);
@@ -157,6 +171,9 @@ export function SetupWizardPage() {
           date: eventDate,
           monogram,
           photo_filter: photoFilter,
+          title_style: titleStyle,
+          title_font: titleFont,
+          title_scale: titleScale,
           event_id: overlayUrl ? savedEventId : null,
           bust: overlayBust,
         }),
@@ -170,6 +187,9 @@ export function SetupWizardPage() {
     eventDate,
     monogram,
     photoFilter,
+    titleStyle,
+    titleFont,
+    titleScale,
     overlayUrl,
     savedEventId,
     overlayBust,
@@ -192,6 +212,9 @@ export function SetupWizardPage() {
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
           frame_style_id: frameStyleId,
+          title_style: titleStyle,
+          title_font: titleFont,
+          title_scale: titleScale,
           ui_theme: uiTheme,
           photo_filter: photoFilter,
           countdown_seconds: countdownSec,
@@ -210,6 +233,9 @@ export function SetupWizardPage() {
           album_dir: albumDir.trim() || null,
           active_template_id: templateId,
           frame_style_id: frameStyleId,
+          title_style: titleStyle,
+          title_font: titleFont,
+          title_scale: titleScale,
           ui_theme: uiTheme,
           photo_filter: photoFilter,
           countdown_seconds: countdownSec,
@@ -453,7 +479,7 @@ export function SetupWizardPage() {
 
               <div className="form-field">
                 <label className="form-label">
-                  打印尺寸与排版（全 5 种 300 DPI 规格，均适配全部 36 款奢华相框）
+                  打印尺寸与排版（全 6 种 300 DPI 规格，含 4×6 竖版上下双图，均适配全部 36 款相框）
                 </label>
                 <div className="format-cards-grid">
                   {templates.map((tpl) => {
@@ -473,6 +499,12 @@ export function SetupWizardPage() {
                           )}
                           {tpl.layout_type === "4x6_portrait" && (
                             <div className="schem-4x6-portrait">
+                              <span />
+                            </div>
+                          )}
+                          {tpl.layout_type === "4x6_portrait_dual" && (
+                            <div className="schem-4x6-portrait-dual">
+                              <span />
                               <span />
                             </div>
                           )}
@@ -528,7 +560,7 @@ export function SetupWizardPage() {
                 奢华婚礼相框画廊（{frameStyles.length} 款高定预设）
               </h1>
               <p className="muted-text">
-                全部 36 款高定相框均支持自动排版新人姓名、日期与徽章，并无缝适配 4×6 / 2×6 全尺寸；点击任意款右侧实时渲染 300 DPI 样张。
+                全部 36 款高定相框均配备独立花艺/几何/胶片/东方回纹架构，并支持 Wedding / Event / Party 多种标题排版、自定义字体与字号缩放。
               </p>
 
               {/* 6 Luxury Collection Filter Tabs */}
@@ -580,6 +612,63 @@ export function SetupWizardPage() {
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Expressive Title & Date Typography Studio (Wedding / Event / Party Feel) */}
+              <div className="v1-box">
+                <strong>活动名称与日期排版风格（Wedding Feel / Event Feel / Party Feel）</strong>
+                <div className="title-style-grid">
+                  {titleStyles.map((ts) => (
+                    <button
+                      key={ts.id}
+                      type="button"
+                      className={`title-style-card ${titleStyle === ts.id ? "title-style-card-active" : ""}`}
+                      onClick={() => setTitleStyle(ts.id)}
+                    >
+                      <span className="title-cat-badge">{ts.category}</span>
+                      <div className="title-style-name">{ts.name}</div>
+                      <div className="title-style-desc">{ts.tagline}</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="form-row-2" style={{ marginTop: 14 }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>自定义字体风格（Font Family）</strong>
+                    <div className="filter-pill-row" style={{ marginTop: 8 }}>
+                      {titleFonts.map((tf) => (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          className={`frame-col-tab ${titleFont === tf.id ? "frame-col-tab-active" : ""}`}
+                          onClick={() => setTitleFont(tf.id)}
+                          title={tf.tagline}
+                        >
+                          {tf.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <strong style={{ fontSize: 13 }}>标题字号大小（Font Size Scale）</strong>
+                    <div className="font-scale-row">
+                      <span className="small-note">小</span>
+                      <input
+                        type="range"
+                        min={70}
+                        max={180}
+                        step={5}
+                        value={titleScale}
+                        onChange={(e) => setTitleScale(Number(e.target.value))}
+                        className="font-scale-slider"
+                        aria-label="标题字号缩放比例"
+                      />
+                      <span className="small-note">超大</span>
+                      <span className="font-scale-value">{titleScale}%</span>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Dual Kiosk Theme & 5 Offline Editorial Photo Filters */}
@@ -662,7 +751,7 @@ export function SetupWizardPage() {
             <div className="wizard-step-content">
               <h1 className="wizard-heading">拍摄节奏与出片策略（Capture Rules）</h1>
               <p className="muted-text">
-                针对婚礼高排队吞吐场景，可开启“拍完自动打印 1 份”并缩短预览页自动回首页时间。
+                针对婚礼高排队吞吐场景，可开启“拍完自动打印 1 份”并设置打印份数上限（默认不限制）。
               </p>
 
               <div className="rules-grid">
@@ -703,16 +792,21 @@ export function SetupWizardPage() {
                 </div>
 
                 <div className="v1-box">
-                  <strong>宾客单次最大打印份数</strong>
+                  <strong>宾客单次最大打印份数（默认不限制）</strong>
                   <div className="seg-group seg-4">
-                    {[1, 2, 3, 4].map((c) => (
+                    {[
+                      { val: 0, label: "不限制 (∞)" },
+                      { val: 2, label: "最多 2 份" },
+                      { val: 4, label: "最多 4 份" },
+                      { val: 10, label: "最多 10 份" },
+                    ].map((opt) => (
                       <button
-                        key={c}
+                        key={opt.val}
                         type="button"
-                        className={maxCopies === c ? "tab-active" : "tab-btn"}
-                        onClick={() => setMaxCopies(c)}
+                        className={maxCopies === opt.val ? "tab-active" : "tab-btn"}
+                        onClick={() => setMaxCopies(opt.val)}
                       >
-                        {c} 份
+                        {opt.label}
                       </button>
                     ))}
                   </div>

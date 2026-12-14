@@ -384,7 +384,7 @@ export function BoothPage() {
                   type="button"
                   className="btn-secondary btn-icon"
                   onClick={() => {
-                    setCopies((c) => Math.min(maxCopies, c + 1));
+                    setCopies((c) => (maxCopies > 0 ? Math.min(maxCopies, c + 1) : Math.min(999, c + 1)));
                     setAutoResetSec(defaultAutoReset);
                   }}
                 >

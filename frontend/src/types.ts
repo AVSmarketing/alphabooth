@@ -50,8 +50,36 @@ export type PhotoFilterId =
   | "soft_bright"
   | "vintage_film";
 
+export type TitleStyleId =
+  | "wedding_romantic"
+  | "wedding_editorial"
+  | "event_corporate"
+  | "event_gala"
+  | "party_celebration"
+  | "party_retro";
+
+export type TitleFontId =
+  | "serif_luxury"
+  | "script_wedding"
+  | "sans_modern"
+  | "display_bold"
+  | "editorial_cjk";
+
 export interface PhotoFilterPreset {
   id: PhotoFilterId;
+  name: string;
+  tagline: string;
+}
+
+export interface TitleStylePreset {
+  id: TitleStyleId;
+  name: string;
+  category: string;
+  tagline: string;
+}
+
+export interface TitleFontPreset {
+  id: TitleFontId;
   name: string;
   tagline: string;
 }
@@ -61,6 +89,8 @@ export interface FrameStylesResponse {
   collections: FrameCollectionItem[];
   styles: FrameStyleItem[];
   filters: PhotoFilterPreset[];
+  title_styles?: TitleStylePreset[];
+  title_fonts?: TitleFontPreset[];
 }
 
 export interface EventItem {
@@ -73,6 +103,9 @@ export interface EventItem {
   effective_album_dir?: string;
   active_template_id: string;
   frame_style_id: string;
+  title_style: TitleStyleId;
+  title_font: TitleFontId;
+  title_scale: number;
   ui_theme: UiTheme;
   photo_filter: PhotoFilterId;
   is_active: boolean;

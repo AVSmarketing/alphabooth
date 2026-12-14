@@ -56,7 +56,14 @@ def test_health_presets_and_low_disk_warning(tmp_path: Path) -> None:
 
         tpls = client.get("/api/templates").json()
         tpl_ids = {t["id"] for t in tpls}
-        assert tpl_ids == {"4x6_single", "4x6_portrait", "4x6_grid3", "4x6_grid4", "2x6_strip4"}
+        assert tpl_ids == {
+            "4x6_single",
+            "4x6_portrait",
+            "4x6_portrait_dual",
+            "4x6_grid3",
+            "4x6_grid4",
+            "2x6_strip4",
+        }
 
         assert client.post("/api/admin/verify-pin", json={"pin": "1234"}).json() == {"valid": True}
         assert client.post("/api/admin/verify-pin", json={"pin": "9999"}).json() == {"valid": False}
@@ -568,5 +575,71 @@ def test_analytics_summary_and_csv_report(tmp_path: Path) -> None:
         text = csv_res.content.decode("utf-8-sig")
         assert "Total Photo Sessions,2" in text
         assert "Total Printed Copies,2" in text
+
+
+def test_portrait_dual_typography_and_unlimited_copies(tmp_path: Path) -> None:
+    app = create_app(settings=_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # 1) Verify 4x6_portrait_dual is present in templates
+        tpls = {t["id"]: t for t in client.get("/api/templates").json()}
+        assert "4x6_portrait_dual" in tpls
+        assert tpls["4x6_portrait_dual"]["shot_count"] == 2
+        assert tpls["4x6_portrait_dual"]["canvas_width"] == 1200
+        assert tpls["4x6_portrait_dual"]["canvas_height"] == 1800
+
+        # 2) Verify /api/frame-styles exposes 6 title_styles & 5 title_fonts
+        fs = client.get("/api/frame-styles").json()
+        assert len(fs["title_styles"]) == 6
+        assert len(fs["title_fonts"]) == 5
+
+        # 3) Render live previews across Wedding / Event / Party styles with custom font & enlarged scale
+        for ts, tf, sc in [
+            ("wedding_romantic", "script_wedding", 140),
+            ("event_corporate", "sans_modern", 125),
+            ("party_celebration", "display_bold", 150),
+            ("party_retro", "editorial_cjk", 130),
+        ]:
+            prev = client.get(
+                "/api/frames/preview",
+                params={
+                    "frame_style_id": "gatsby_art_deco",
+                    "template_id": "4x6_portrait_dual",
+                    "name": "Alvis & Belle Gala",
+                    "date": "2026-12-20",
+                    "title_style": ts,
+                    "title_font": tf,
+                    "title_scale": sc,
+                },
+            )
+            assert prev.status_code == 200
+            assert prev.headers["content-type"] == "image/jpeg"
+
+        # 4) Persist unlimited max_copies=0 and submit 25 copies print job
+        upd = client.patch(
+            "/api/events/evt_default",
+            json={
+                "active_template_id": "4x6_portrait_dual",
+                "title_style": "party_celebration",
+                "title_font": "display_bold",
+                "title_scale": 145,
+                "max_copies": 0,
+            },
+        )
+        assert upd.status_code == 200
+        ev = upd.json()
+        assert ev["max_copies"] == 0
+        assert ev["title_style"] == "party_celebration"
+        assert ev["title_scale"] == 145
+
+        sid = client.post("/api/sessions/start", json={"template_id": "4x6_portrait_dual"}).json()["id"]
+        client.post(f"/api/sessions/{sid}/capture")
+        client.post(f"/api/sessions/{sid}/capture")
+        fin = client.post(f"/api/sessions/{sid}/finalize")
+        assert fin.status_code == 200
+
+        pj = client.post("/api/print-jobs", json={"session_id": sid, "copies": 25})
+        assert pj.status_code == 200
+        assert pj.json()["copies"] == 25
+
 
 

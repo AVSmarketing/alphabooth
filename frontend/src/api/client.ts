@@ -55,6 +55,9 @@ export const api = {
     date: string;
     monogram: string;
     photo_filter?: string;
+    title_style?: string;
+    title_font?: string;
+    title_scale?: number;
     event_id?: string | null;
     bust?: number;
   }) => {
@@ -65,6 +68,9 @@ export const api = {
       date: params.date || "2026-12-20",
       monogram: params.monogram || "J&E",
       photo_filter: params.photo_filter || "natural",
+      title_style: params.title_style || "wedding_romantic",
+      title_font: params.title_font || "serif_luxury",
+      title_scale: String(params.title_scale ?? 115),
     });
     if (params.event_id) qs.set("event_id", params.event_id);
     if (params.bust) qs.set("t", String(params.bust));
@@ -78,6 +84,9 @@ export const api = {
     album_dir?: string | null;
     active_template_id: string;
     frame_style_id?: string;
+    title_style?: string;
+    title_font?: string;
+    title_scale?: number;
     ui_theme?: "obsidian_gold" | "ivory_gold";
     photo_filter?: string;
     countdown_seconds: number;
@@ -100,6 +109,9 @@ export const api = {
       album_dir: string | null;
       active_template_id: string;
       frame_style_id: string;
+      title_style: string;
+      title_font: string;
+      title_scale: number;
       ui_theme: "obsidian_gold" | "ivory_gold";
       photo_filter: string;
       countdown_seconds: number;

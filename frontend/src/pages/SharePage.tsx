@@ -263,7 +263,7 @@ export function SharePage() {
                     <button
                       type="button"
                       className="btn-secondary btn-icon"
-                      onClick={() => setReprintCopies((c) => Math.min(4, c + 1))}
+                      onClick={() => setReprintCopies((c) => Math.min(999, c + 1))}
                     >
                       +
                     </button>
