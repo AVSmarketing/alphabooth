@@ -104,6 +104,7 @@ export interface SessionItem {
   raw_count: number;
   image_url: string | null;
   thumb_url: string | null;
+  gif_url: string | null;
   download_url: string;
   created_at: string;
   template?: TemplateItem;

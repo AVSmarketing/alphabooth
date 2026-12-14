@@ -581,3 +581,122 @@ def render_frame_preview_bytes(
     finally:
         for s in samples:
             s.close()
+
+
+def compose_boomerang_gif(
+    raw_paths: list[Path],
+    output_dir: Path,
+    frame_style_id: str | None = None,
+    event_name: str = "ALPHABOOTH",
+    event_date: str = "",
+    monogram: str = "A&B",
+    photo_filter: str = "natural",
+    frame_width: int = 720,
+    frame_height: int = 540,
+) -> Path:
+    """Build a lightweight, 100% offline luxury Boomerang ping-pong GIF atomically.
+
+    - Multi-shot sessions (2+ shots): ping-pong loop (0 -> 1 -> ... -> N-1 -> ... -> 1).
+    - Single-shot sessions: smooth cinematic zoom-in/zoom-out motion loop.
+    """
+    if not raw_paths:
+        raise ValueError("Cannot generate Boomerang GIF without raw captured images")
+
+    style = get_frame_style(frame_style_id)
+    bg_rgb = _hex_to_rgb(style.bg_color)
+    accent_rgb = _hex_to_rgb(style.accent_color)
+    text_rgb = _hex_to_rgb(style.text_color)
+    muted_rgb = _hex_to_rgb(style.muted_color)
+
+    footer_h = 68
+    photo_h = frame_height - footer_h
+    clean_name = (event_name or "AlphaBooth").strip()[:30]
+    clean_meta = "  •  ".join([p for p in (event_date.strip(), monogram.strip().upper()) if p])
+
+    title_font = _load_font(20, style="serif", needs_cjk=_has_cjk(clean_name))
+    meta_font = _load_font(13, style="sans", needs_cjk=_has_cjk(clean_meta))
+
+    def _decorate_frame(photo_rgb: Image.Image) -> Image.Image:
+        graded = _apply_photo_filter(photo_rgb, photo_filter=photo_filter, force_bw=style.bw_photos)
+        frame = Image.new("RGB", (frame_width, frame_height), bg_rgb)
+        frame.paste(graded, (0, 0))
+        if graded is not photo_rgb:
+            graded.close()
+
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((10, 10, frame_width - 10, photo_h - 8), outline=accent_rgb, width=2)
+        draw.line([(28, photo_h + 6), (frame_width - 28, photo_h + 6)], fill=accent_rgb, width=1)
+        _draw_centered_text(draw, frame_width // 2, photo_h + 14, clean_name, title_font, text_rgb)
+        if clean_meta:
+            _draw_centered_text(draw, frame_width // 2, photo_h + 42, clean_meta, meta_font, muted_rgb)
+        return frame
+
+    base_frames: list[Image.Image] = []
+    try:
+        if len(raw_paths) >= 2:
+            for p in raw_paths:
+                with Image.open(p) as src:
+                    rgb = src.convert("RGB")
+                    fitted = ImageOps.fit(
+                        rgb,
+                        (frame_width, photo_h),
+                        method=Image.Resampling.LANCZOS,
+                        centering=(0.5, 0.5),
+                    )
+                    rgb.close()
+                    base_frames.append(_decorate_frame(fitted))
+                    fitted.close()
+
+            # Ping-pong boomerang sequence: 0, 1, 2, 3, 2, 1
+            sequence_indices = list(range(len(base_frames))) + list(
+                range(len(base_frames) - 2, 0, -1)
+            )
+            duration_ms = 240
+        else:
+            # Single-shot smooth cinematic zoom boomerang
+            with Image.open(raw_paths[0]) as src:
+                rgb = src.convert("RGB")
+                for zoom in (1.0, 1.035, 1.07, 1.10):
+                    crop_w = int(round(rgb.width / zoom))
+                    crop_h = int(round(rgb.height / zoom))
+                    left = max(0, (rgb.width - crop_w) // 2)
+                    top = max(0, (rgb.height - crop_h) // 2)
+                    cropped = rgb.crop((left, top, left + crop_w, top + crop_h))
+                    fitted = ImageOps.fit(
+                        cropped,
+                        (frame_width, photo_h),
+                        method=Image.Resampling.LANCZOS,
+                        centering=(0.5, 0.5),
+                    )
+                    cropped.close()
+                    base_frames.append(_decorate_frame(fitted))
+                    fitted.close()
+                rgb.close()
+            sequence_indices = [0, 1, 2, 3, 2, 1]
+            duration_ms = 170
+
+        palettized = [
+            base_frames[i].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            for i in sequence_indices
+        ]
+        try:
+            gif_path = output_dir / "boomerang.gif"
+            buf = io.BytesIO()
+            palettized[0].save(
+                buf,
+                format="GIF",
+                save_all=True,
+                append_images=palettized[1:],
+                duration=duration_ms,
+                loop=0,
+                optimize=True,
+            )
+            atomic_write_bytes(gif_path, buf.getvalue())
+            buf.close()
+            return gif_path
+        finally:
+            for pf in palettized:
+                pf.close()
+    finally:
+        for bf in base_frames:
+            bf.close()

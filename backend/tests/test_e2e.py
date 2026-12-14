@@ -128,10 +128,21 @@ def test_full_capture_composite_thumb_download_and_ws_broadcast(tmp_path: Path) 
             assert thumb.size[0] == 600
             assert thumb.size[1] == 900
 
-        # 6) Validate offline mobile download page
+        # 5b) Validate animated Boomerang GIF (ping-pong loop of 4 shots = 6 frames)
+        assert fin_body["gif_url"] == f"/api/sessions/{session_id}/gif"
+        gif_res = client.get(f"/api/sessions/{session_id}/gif")
+        assert gif_res.status_code == 200
+        assert gif_res.headers["content-type"] == "image/gif"
+        with Image.open(io.BytesIO(gif_res.content)) as anim:
+            assert anim.format == "GIF"
+            assert getattr(anim, "is_animated", False) is True
+            assert getattr(anim, "n_frames", 1) == 6
+
+        # 6) Validate offline mobile download page (includes both 300 DPI JPEG & Boomerang GIF)
         dl_res = client.get(f"/download/{session_id}")
         assert dl_res.status_code == 200
         assert f"/api/sessions/{session_id}/image?download=1" in dl_res.text
+        assert f"/api/sessions/{session_id}/gif?download=1" in dl_res.text
         assert "http://cdn" not in dl_res.text and "https://cdn" not in dl_res.text
 
 
@@ -270,6 +281,7 @@ def test_png_overlay_upload_compositing_and_zip_export(tmp_path: Path) -> None:
         with zipfile.ZipFile(io.BytesIO(zip_res.content), "r") as zf:
             names = zf.namelist()
             assert any(n.startswith("composites/") and sid in n for n in names)
+            assert any(n.startswith("gifs/") and sid in n for n in names)
             assert any(n.startswith(f"raw/{sid}/raw_01.jpg") for n in names)
             assert "shares.csv" in names
             csv_text = zf.read("shares.csv").decode("utf-8-sig")

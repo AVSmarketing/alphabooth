@@ -22,6 +22,8 @@ export function BoothPage() {
   });
   const [flashActive, setFlashActive] = useState(false);
   const [session, setSession] = useState<SessionItem | null>(null);
+  const [previewTab, setPreviewTab] = useState<"photo" | "gif">("photo");
+  const [captureMode, setCaptureMode] = useState<"photo" | "boomerang">("photo");
   const [copies, setCopies] = useState(1);
   const [printJob, setPrintJob] = useState<PrintJobItem | null>(null);
   const [printingBusy, setPrintingBusy] = useState(false);
@@ -62,6 +64,8 @@ export function BoothPage() {
     setStage("idle");
     setSession(null);
     setPrintJob(null);
+    setPreviewTab("photo");
+    setCaptureMode("photo");
     setCopies(1);
     setCountdown(null);
     setErrorMsg(null);
@@ -115,36 +119,60 @@ export function BoothPage() {
     }
   };
 
-  const handleStartCapture = async () => {
+  const handleStartCapture = async (mode: "photo" | "boomerang" = "photo") => {
     if (stage !== "idle") return;
     setErrorMsg(null);
+    setCaptureMode(mode);
     setStage("capturing");
 
     try {
       const started = await api.startSession();
-      const totalShots = started.template?.shot_count ?? health?.active_template.shot_count ?? 1;
+      const totalShots =
+        mode === "boomerang"
+          ? 4
+          : (started.template?.shot_count ?? health?.active_template.shot_count ?? 1);
       const countdownSec = health?.active_event.countdown_seconds ?? 3;
       setShotProgress({ current: 0, total: totalShots });
 
-      for (let i = 1; i <= totalShots; i += 1) {
-        setShotProgress({ current: i, total: totalShots });
+      if (mode === "boomerang") {
+        // Single 3-2-1 countdown followed by rapid 4-frame motion burst
         for (let c = countdownSec; c >= 1; c -= 1) {
           setCountdown(c);
-          await sleep(850);
+          await sleep(800);
         }
         setCountdown(null);
-        setFlashActive(true);
-        await api.captureShot(started.id);
-        await sleep(220);
-        setFlashActive(false);
-        if (i < totalShots) {
-          await sleep(500);
+        for (let i = 1; i <= totalShots; i += 1) {
+          setShotProgress({ current: i, total: totalShots });
+          setFlashActive(true);
+          await api.captureShot(started.id);
+          await sleep(160);
+          setFlashActive(false);
+          if (i < totalShots) {
+            await sleep(220);
+          }
+        }
+      } else {
+        for (let i = 1; i <= totalShots; i += 1) {
+          setShotProgress({ current: i, total: totalShots });
+          for (let c = countdownSec; c >= 1; c -= 1) {
+            setCountdown(c);
+            await sleep(850);
+          }
+          setCountdown(null);
+          setFlashActive(true);
+          await api.captureShot(started.id);
+          await sleep(220);
+          setFlashActive(false);
+          if (i < totalShots) {
+            await sleep(500);
+          }
         }
       }
 
       setStage("compositing");
       const finalized = await api.finalizeSession(started.id);
       setSession(finalized);
+      setPreviewTab(mode === "boomerang" && finalized.gif_url ? "gif" : "photo");
       setCopies(1);
       setPrintJob(finalized.auto_print_job ?? null);
       setStage("preview");
@@ -189,7 +217,7 @@ export function BoothPage() {
       {flashActive && <div className="shutter-flash" />}
 
       {stage === "idle" && (
-        <div className="booth-idle" onClick={() => void handleStartCapture()}>
+        <div className="booth-idle" onClick={() => void handleStartCapture("photo")}>
           <div className="booth-frame-outer" />
           <div className="booth-frame-inner" />
 
@@ -205,12 +233,31 @@ export function BoothPage() {
 
           <div className="booth-template-pill">
             {health?.active_template.name ?? "4×6 时尚三宫格"} &nbsp;•&nbsp;{" "}
-            {health?.active_template.shot_count ?? 3} 连拍 &nbsp;•&nbsp; 300 DPI
+            {health?.active_template.shot_count ?? 3} 连拍 &nbsp;•&nbsp; 300 DPI + BOOMERANG GIF
           </div>
 
-          <button type="button" className="btn-primary btn-giant">
-            点击屏幕开始拍摄
-          </button>
+          <div className="booth-cta-group">
+            <button
+              type="button"
+              className="btn-primary btn-giant"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleStartCapture("photo");
+              }}
+            >
+              点击屏幕开始拍摄
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-boomerang"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleStartCapture("boomerang");
+              }}
+            >
+              录制 Boomerang 极速动图 (4连拍)
+            </button>
+          </div>
 
           {errorMsg && <div className="alert-error">{errorMsg}</div>}
 
@@ -239,9 +286,12 @@ export function BoothPage() {
         <div className="booth-liveview-stage">
           <div className="liveview-topbar">
             <span>
-              第 {shotProgress.current} / {shotProgress.total} 张
+              {captureMode === "boomerang" ? "BOOMERANG 极速动图 · " : ""}第{" "}
+              {shotProgress.current} / {shotProgress.total} 张
             </span>
-            <span>请看镜头 · 展露最美笑容</span>
+            <span>
+              {captureMode === "boomerang" ? "保持动态动作 · 连续抓拍中" : "请看镜头 · 展露最美笑容"}
+            </span>
           </div>
 
           <div className="liveview-frame-wrap">
@@ -258,20 +308,52 @@ export function BoothPage() {
       {stage === "compositing" && (
         <div className="booth-center-status">
           <div className="spinner" />
-          <h2>正在精修合成 300 DPI 礼堂典藏相片...</h2>
+          <h2>正在精修合成 300 DPI 相片与 Boomerang 动图...</h2>
           <p className="muted-text">请稍候片刻</p>
         </div>
       )}
 
       {stage === "preview" && session && (
         <div className="booth-preview">
-          <div className="preview-left">
-            {session.image_url && (
+          <div className="preview-left preview-left-col">
+            {session.gif_url && (
+              <div className="preview-media-tabs">
+                <button
+                  type="button"
+                  className={previewTab === "photo" ? "tab-active" : "tab-btn"}
+                  onClick={() => {
+                    setPreviewTab("photo");
+                    setAutoResetSec(defaultAutoReset);
+                  }}
+                >
+                  300 DPI 典藏相片
+                </button>
+                <button
+                  type="button"
+                  className={previewTab === "gif" ? "tab-active" : "tab-btn"}
+                  onClick={() => {
+                    setPreviewTab("gif");
+                    setAutoResetSec(defaultAutoReset);
+                  }}
+                >
+                  Boomerang 动图 (GIF)
+                </button>
+              </div>
+            )}
+            {previewTab === "gif" && session.gif_url ? (
               <img
-                src={session.image_url}
-                alt="300 DPI Composite Preview"
+                src={session.gif_url}
+                alt="Boomerang GIF Preview"
                 className="preview-composite-img"
               />
+            ) : (
+              session.image_url && (
+                <img
+                  src={session.image_url}
+                  alt="300 DPI Composite Preview"
+                  className="preview-composite-img"
+                />
+              )
             )}
           </div>
 

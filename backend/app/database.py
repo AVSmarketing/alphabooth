@@ -181,6 +181,7 @@ class Database:
                     raw_files_json TEXT NOT NULL DEFAULT '[]',
                     composite_path TEXT,
                     thumb_path TEXT,
+                    gif_path TEXT,
                     created_at TEXT NOT NULL
                 );
 
@@ -250,6 +251,13 @@ class Database:
             for col_name, ddl in migrations:
                 if col_name not in cols:
                     conn.execute(ddl)
+
+            sess_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "gif_path" not in sess_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN gif_path TEXT")
 
     def _seed_defaults(self) -> None:
         now = utc_now_iso()

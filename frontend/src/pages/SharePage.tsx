@@ -11,6 +11,7 @@ export function SharePage() {
   const [wsConnected, setWsConnected] = useState(false);
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [selected, setSelected] = useState<SessionItem | null>(null);
+  const [modalTab, setModalTab] = useState<"photo" | "gif">("photo");
 
   // Reprint & offline share state inside modal
   const [reprintCopies, setReprintCopies] = useState(1);
@@ -47,6 +48,7 @@ export function SharePage() {
 
   const openSession = (item: SessionItem) => {
     setSelected(item);
+    setModalTab("photo");
     setReprintCopies(1);
     setReprintFeedback(null);
     setShareFeedback(null);
@@ -130,14 +132,14 @@ export function SharePage() {
               2×6 四连拍纸条
             </button>
           </div>
-          <div className="small-note">点击任意相片即可扫码下载、一键补打或离线邮寄</div>
+          <div className="small-note">点击任意相片即可扫码下载原图与 Boomerang 动图、一键补打或离线邮寄</div>
         </div>
 
         {filteredSessions.length === 0 ? (
           <div className="empty-gallery">
             <h2>等待宾客拍摄第一组典藏相片</h2>
             <p className="muted-text">
-              主拍摄台完成拍摄后，300 DPI 成片将通过局域网秒级同步至此画廊
+              主拍摄台完成拍摄后，300 DPI 成片与 Boomerang 动图将通过局域网秒级同步至此画廊
             </p>
           </div>
         ) : (
@@ -150,6 +152,7 @@ export function SharePage() {
                 onClick={() => openSession(item)}
               >
                 <div className="gallery-print-frame">
+                  {item.gif_url && <span className="gif-corner-badge">GIF</span>}
                   {item.thumb_url && (
                     <img
                       src={item.thumb_url}
@@ -174,12 +177,38 @@ export function SharePage() {
         <div className="modal-backdrop" onClick={() => setSelected(null)}>
           <div className="modal-card modal-share" onClick={(e) => e.stopPropagation()}>
             <div className="share-modal-left">
-              {selected.image_url && (
+              {selected.gif_url && (
+                <div className="preview-media-tabs" style={{ marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className={modalTab === "photo" ? "tab-active" : "tab-btn"}
+                    onClick={() => setModalTab("photo")}
+                  >
+                    300 DPI 相片
+                  </button>
+                  <button
+                    type="button"
+                    className={modalTab === "gif" ? "tab-active" : "tab-btn"}
+                    onClick={() => setModalTab("gif")}
+                  >
+                    Boomerang 动图
+                  </button>
+                </div>
+              )}
+              {modalTab === "gif" && selected.gif_url ? (
                 <img
-                  src={selected.image_url}
+                  src={selected.gif_url}
                   alt={selected.id}
                   className="share-modal-img"
                 />
+              ) : (
+                selected.image_url && (
+                  <img
+                    src={selected.image_url}
+                    alt={selected.id}
+                    className="share-modal-img"
+                  />
+                )
               )}
             </div>
 

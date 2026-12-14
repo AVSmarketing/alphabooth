@@ -44,6 +44,7 @@ from app.models import (
 )
 from app.services.compositor import (
     PHOTO_FILTER_PRESETS,
+    compose_boomerang_gif,
     compose_session_images,
     render_frame_preview_bytes,
 )
@@ -91,9 +92,11 @@ def _serialize_session(row: Any) -> dict[str, Any]:
     data["raw_count"] = len(raw_files)
     data["image_url"] = f"/api/sessions/{session_id}/image" if data.get("composite_path") else None
     data["thumb_url"] = f"/api/sessions/{session_id}/thumb" if data.get("thumb_path") else None
+    data["gif_url"] = f"/api/sessions/{session_id}/gif" if data.get("gif_path") else None
     data["download_url"] = f"/download/{session_id}"
     data.pop("composite_path", None)
     data.pop("thumb_path", None)
+    data.pop("gif_path", None)
     return data
 
 
@@ -668,7 +671,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="Event not found")
             session_rows = conn.execute(
                 """
-                SELECT id, raw_files_json, composite_path, created_at
+                SELECT id, raw_files_json, composite_path, gif_path, created_at
                 FROM sessions
                 WHERE event_id = ? AND status = 'ready'
                 ORDER BY created_at ASC
@@ -698,6 +701,9 @@ def create_app(
                     comp = srow["composite_path"]
                     if comp and Path(str(comp)).exists():
                         zf.write(str(comp), arcname=f"composites/{idx:04d}_{sid}.jpg")
+                    gif_p = srow["gif_path"]
+                    if gif_p and Path(str(gif_p)).exists():
+                        zf.write(str(gif_p), arcname=f"gifs/{idx:04d}_{sid}.gif")
                     if include_raw:
                         raw_list = json.loads(srow["raw_files_json"] or "[]")
                         for r_idx, raw_p in enumerate(raw_list, start=1):
@@ -859,18 +865,34 @@ def create_app(
             if evt_row and evt_row["overlay_path"]
             else None
         )
+        frame_style = str(evt_row["frame_style_id"]) if evt_row else "vogue_obsidian_gold"
+        event_name = str(evt_row["name"]) if evt_row else "ALPHABOOTH"
+        event_date = str(evt_row["event_date"]) if evt_row else ""
+        monogram = str(evt_row["monogram"]) if evt_row else "A&B"
+        photo_filter = str(evt_row["photo_filter"]) if evt_row else "natural"
+
         try:
             composite_path, thumb_path = await asyncio.to_thread(
                 compose_session_images,
                 raw_files,
                 dict(tpl_row),
                 session_dir,
-                str(evt_row["name"]) if evt_row else "ALPHABOOTH",
+                event_name,
                 overlay_path,
-                str(evt_row["frame_style_id"]) if evt_row else "vogue_obsidian_gold",
-                str(evt_row["event_date"]) if evt_row else "",
-                str(evt_row["monogram"]) if evt_row else "A&B",
-                str(evt_row["photo_filter"]) if evt_row else "natural",
+                frame_style,
+                event_date,
+                monogram,
+                photo_filter,
+            )
+            gif_path = await asyncio.to_thread(
+                compose_boomerang_gif,
+                raw_files,
+                session_dir,
+                frame_style,
+                event_name,
+                event_date,
+                monogram,
+                photo_filter,
             )
         except Exception as exc:
             with db.connect() as conn:
@@ -883,10 +905,10 @@ def create_app(
             conn.execute(
                 """
                 UPDATE sessions
-                SET status = 'ready', composite_path = ?, thumb_path = ?
+                SET status = 'ready', composite_path = ?, thumb_path = ?, gif_path = ?
                 WHERE id = ?
                 """,
-                (str(composite_path), str(thumb_path), session_id),
+                (str(composite_path), str(thumb_path), str(gif_path), session_id),
             )
             updated_row = conn.execute(
                 "SELECT * FROM sessions WHERE id = ?", (session_id,)
@@ -1016,6 +1038,28 @@ def create_app(
             raise HTTPException(status_code=404, detail="Raw image missing on disk")
         return FileResponse(path, media_type="image/jpeg")
 
+    @app.get("/api/sessions/{session_id}/gif")
+    def get_session_gif(
+        session_id: str,
+        download: bool = Query(default=False),
+    ) -> FileResponse:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT gif_path FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        if row is None or not row["gif_path"]:
+            raise HTTPException(status_code=404, detail="Boomerang GIF not ready")
+        path = Path(str(row["gif_path"]))
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Boomerang GIF missing on disk")
+        filename = f"alphabooth_{session_id}_boomerang.gif" if download else None
+        return FileResponse(
+            path,
+            media_type="image/gif",
+            filename=filename,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     # ------------------------------------------------------------------
     # Offline Mobile QR Download Page (/download/{session_id})
     # ------------------------------------------------------------------
@@ -1024,7 +1068,7 @@ def create_app(
         with db.connect() as conn:
             row = conn.execute(
                 """
-                SELECT s.id, s.status, s.created_at, e.name AS event_name
+                SELECT s.id, s.status, s.gif_path, s.created_at, e.name AS event_name
                 FROM sessions s
                 JOIN events e ON e.id = s.event_id
                 WHERE s.id = ?
@@ -1036,68 +1080,89 @@ def create_app(
 
         safe_id = html.escape(str(row["id"]))
         safe_event = html.escape(str(row["event_name"]))
+        has_gif = bool(row["gif_path"] and Path(str(row["gif_path"])).exists())
+        gif_section = (
+            f"""
+    <div class="divider"></div>
+    <p class="section-label">BOOMERANG 动图</p>
+    <img src="/api/sessions/{safe_id}/gif" alt="AlphaBooth Boomerang {safe_id}" />
+    <a class="btn btn-outline" href="/api/sessions/{safe_id}/gif?download=1" download="alphabooth_{safe_id}_boomerang.gif">
+      保存 Boomerang 动图 (GIF)
+    </a>"""
+            if has_gif
+            else ""
+        )
         page = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>{safe_event} - 照片下载</title>
+  <title>{safe_event} - 照片与动图下载</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
+      background: #110f0d;
+      color: #f5efe6;
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 24px 16px 40px;
+      padding: 24px 16px 44px;
     }}
     .card {{
       width: 100%;
       max-width: 460px;
-      background: #1e293b;
+      background: #1b1713;
+      border: 1px solid rgba(214, 183, 123, 0.35);
       border-radius: 20px;
-      padding: 20px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
       text-align: center;
     }}
-    h1 {{ font-size: 20px; margin: 0 0 6px; color: #fbbf24; }}
-    p {{ font-size: 13px; color: #94a3b8; margin: 0 0 16px; }}
+    h1 {{ font-family: Georgia, serif; font-weight: 400; font-size: 22px; margin: 0 0 6px; color: #edd7a6; }}
+    p {{ font-size: 13px; color: #a99d8b; margin: 0 0 16px; }}
+    .section-label {{ font-size: 11px; letter-spacing: 0.2em; color: #d6b77b; margin: 4px 0 12px; }}
+    .divider {{ height: 1px; background: rgba(214, 183, 123, 0.22); margin: 20px 0 16px; }}
     img {{
       width: 100%;
       height: auto;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      border: 1px solid rgba(214, 183, 123, 0.28);
       display: block;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }}
     .btn {{
       display: block;
       width: 100%;
       padding: 14px 18px;
       border-radius: 12px;
-      background: #f59e0b;
-      color: #0f172a;
+      background: linear-gradient(135deg, #ebd6a7, #b9934c);
+      color: #1a140b;
       font-weight: 700;
-      font-size: 16px;
+      font-size: 15px;
       text-decoration: none;
       margin-bottom: 10px;
     }}
-    .tip {{ font-size: 12px; color: #cbd5e1; margin-top: 8px; }}
+    .btn-outline {{
+      background: transparent;
+      color: #edd7a6;
+      border: 1px solid rgba(214, 183, 123, 0.55);
+    }}
+    .tip {{ font-size: 12px; color: #a99d8b; margin-top: 10px; }}
   </style>
 </head>
 <body>
   <div class="card">
     <h1>{safe_event}</h1>
-    <p>AlphaBooth 现场局域网高清原图</p>
+    <p>AlphaBooth 现场局域网高清原图 &amp; Boomerang 动图</p>
     <img src="/api/sessions/{safe_id}/image" alt="AlphaBooth Photo {safe_id}" />
     <a class="btn" href="/api/sessions/{safe_id}/image?download=1" download="alphabooth_{safe_id}.jpg">
       保存高清原图 (300 DPI)
     </a>
-    <div class="tip">iPhone / iPad 用户也可长按上方照片选择“存储到照片”</div>
+    {gif_section}
+    <div class="tip">iPhone / iPad 用户也可长按上方图片或动图选择“存储到照片”</div>
   </div>
 </body>
 </html>"""
